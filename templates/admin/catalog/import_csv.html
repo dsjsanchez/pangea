@@ -1,0 +1,25 @@
+{% extends "admin/base_site.html" %}
+{% block breadcrumbs %}
+<div class="breadcrumbs">
+  <a href="{% url 'admin:index' %}">Inicio</a> &rsaquo; <a href="{{ changelist_url }}">Productos</a> &rsaquo; Importar CSV
+</div>
+{% endblock %}
+{% block content %}
+<p>Columnas: <code>{{ columns }}</code>. Máximo 2 MB y 5000 filas. Si hay algún error no se aplica ningún cambio.</p>
+<form method="post" enctype="multipart/form-data">
+  {% csrf_token %}
+  {{ form.as_p }}
+  <input type="submit" value="Validar e importar">
+</form>
+{% if report and report.errors %}
+<h2>Errores ({{ report.errors|length }})</h2>
+<table>
+  <thead><tr><th>Fila</th><th>Columna</th><th>Mensaje</th></tr></thead>
+  <tbody>
+  {% for e in report.errors %}
+    <tr><td>{{ e.row }}</td><td>{{ e.column|default:"-" }}</td><td>{{ e.message }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+{% endblock %}

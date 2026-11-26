@@ -1,0 +1,45 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: pangea
+          POSTGRES_PASSWORD: pangea
+          POSTGRES_DB: pangea
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U pangea" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgres://pangea:pangea@localhost:5432/pangea
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-dev.lock
+      - run: pip install -r requirements-dev.lock
+      - name: Lint
+        run: ruff check .
+      - name: Migrations are up to date
+        run: python manage.py makemigrations --check --dry-run
+      - name: Deploy checks (production settings)
+        run: python manage.py check --deploy --fail-level WARNING
+        env:
+          DJANGO_SETTINGS_MODULE: config.settings.production
+          DJANGO_SECRET_KEY: ci-only-secret-key-ci-only-secret-key-ci-only-secret-key-1234567890
+          DJANGO_ALLOWED_HOSTS: example.com
+      - name: OpenAPI schema generates without errors
+        run: python manage.py spectacular --file /tmp/openapi.yaml --fail-on-warn
+      - name: Tests (PostgreSQL real)
+        run: pytest --cov=apps --cov-report=term-missing:skip-covered
+      - name: Volume test (48k offers x2)
+        run: pytest -m slow -o addopts="" tests/test_import.py

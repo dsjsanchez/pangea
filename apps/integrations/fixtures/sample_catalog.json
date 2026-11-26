@@ -1,0 +1,17 @@
+[
+  {"external_id": "FX-001", "name": "Leche entera 1 L", "brand": "Marca Alfa", "unit": "lt", "price": "1.15", "currency": "USD", "availability": "in_stock", "source_url": "https://fixture.invalid/p/FX-001", "category_path": ["Lácteos", "Leches"]},
+  {"external_id": "FX-002", "name": "Arroz blanco 2 kg", "brand": "Marca Beta", "unit": "kg", "price": "2.40", "currency": "USD", "availability": "in_stock", "source_url": "https://fixture.invalid/p/FX-002", "category_path": ["Despensa", "Granos"]},
+  {"external_id": "FX-003", "name": "Aceite vegetal 1 L", "brand": "Marca Gamma", "unit": "l", "price": "3.10", "currency": "USD", "availability": "in_stock", "category_path": ["Despensa", "Aceites"]},
+  {"external_id": "FX-004", "name": "Atún en agua 160 g", "brand": "Marca Delta", "unit": "und", "price": "1.55", "currency": "USD", "availability": "out_of_stock", "category_path": ["Despensa", "Enlatados"]},
+  {"external_id": "FX-005", "name": "Fideos spaghetti 400 g", "brand": "Marca Alfa", "unit": "g", "price": "0.95", "currency": "USD", "availability": "in_stock", "category_path": ["Despensa", "Pastas"]},
+  {"external_id": "FX-006", "name": "Jugo de naranja 1 L", "brand": "Marca Beta", "unit": "l", "price": "1.80", "currency": "USD", "availability": "in_stock", "category_path": ["Bebidas", "Jugos"]},
+  {"external_id": "FX-007", "name": "Galletas de sal x6", "brand": "Marca Gamma", "unit": "unidad", "price": "1.20", "currency": "USD", "availability": "in_stock", "category_path": ["Snacks", "Galletas"]},
+  {"external_id": "FX-008", "name": "Detergente líquido 1 L", "brand": "Marca Delta", "unit": "l", "price": "4.25", "currency": "USD", "availability": "unknown", "category_path": ["Limpieza", "Hogar"]},
+  {"external_id": "FX-009", "name": "Café molido 250 g", "brand": "Marca Alfa", "unit": "g", "price": "3.75", "currency": "USD", "availability": "in_stock", "category_path": ["Despensa", "Café y té"]},
+  {"external_id": "FX-010", "name": "Queso fresco 500 g", "brand": "Marca Beta", "unit": "g", "price": "3.20", "currency": "USD", "availability": "in_stock", "category_path": ["Lácteos", "Quesos"]},
+  {"external_id": "FX-011", "name": "Yogur natural 1 L", "brand": "Marca Gamma", "unit": "l", "price": "2.05", "currency": "USD", "availability": "in_stock", "category_path": ["Lácteos", "Yogures"]},
+  {"external_id": "FX-012", "name": "Azúcar blanca 2 kg", "brand": "Marca Delta", "unit": "kg", "price": "1.95", "currency": "USD", "availability": "in_stock", "category_path": ["Despensa", "Azúcar y endulzantes"]},
+  {"external_id": "FX-013", "name": "Registro con precio negativo", "brand": "Marca X", "unit": "unidad", "price": "-1.00", "currency": "USD", "availability": "in_stock", "category_path": ["Despensa"]},
+  {"external_id": "FX-014", "name": "Registro en otra moneda", "brand": "Marca X", "unit": "unidad", "price": "5.00", "currency": "EUR", "availability": "in_stock", "category_path": ["Despensa"]},
+  {"external_id": "", "name": "Registro sin identificador", "brand": "Marca X", "unit": "unidad", "price": "1.00", "currency": "USD", "availability": "in_stock", "category_path": ["Despensa"]}
+]
