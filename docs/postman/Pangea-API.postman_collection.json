@@ -1,0 +1,1236 @@
+{
+  "info": {
+    "_postman_id": "b7e4b2a0-1c2d-4e3f-9a6b-123456789abc",
+    "name": "Pangea E-commerce API (MVP)",
+    "description": "Colección para probar la API de Pangea (/api/v1/). Orden sugerido: Salud -> Autenticación -> Direcciones -> Catálogo -> Carrito -> Checkout y Pedidos -> Pagos -> Entrega.\n\nRequisitos previos:\n1. `docker compose up --build` corriendo en http://localhost:8000.\n2. Haber cargado catálogo propio, por ejemplo con `docker compose exec web python manage.py seed_demo --admin-email admin@example.com` (crea productos propios y una zona de entrega de demo).\n\nLas variables se guardan solas con scripts de test a medida que ejecutas las peticiones en orden (token, address_id, product_id, offer_id, cart_item_id, quote_id, order_id, payment_reference, etc.). No necesitas copiar nada a mano, solo ejecutar en orden.\n\nEl proveedor de pagos es el simulado `fake` (ver DECISIONS.md): la firma del webhook se calcula automáticamente en un pre-request script usando la variable `webhook_secret` (debe coincidir con PAYMENT_FAKE_WEBHOOK_SECRET del backend; por defecto en desarrollo es `local-fake-webhook-secret`).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [{ "key": "token", "value": "{{access_token}}", "type": "string" }]
+  },
+  "variable": [
+    { "key": "base_url", "value": "http://localhost:8000", "type": "string" },
+    { "key": "test_password", "value": "Str0ng-Pass-123!", "type": "string" },
+    { "key": "user_email", "value": "", "type": "string" },
+    { "key": "access_token", "value": "", "type": "string" },
+    { "key": "refresh_token", "value": "", "type": "string" },
+    { "key": "address_id", "value": "", "type": "string" },
+    { "key": "own_store_slug", "value": "tienda-propia", "type": "string" },
+    { "key": "product_id", "value": "", "type": "string" },
+    { "key": "offer_id", "value": "", "type": "string" },
+    { "key": "cart_item_id", "value": "", "type": "string" },
+    { "key": "quote_id", "value": "", "type": "string" },
+    { "key": "order_id", "value": "", "type": "string" },
+    { "key": "payment_id", "value": "", "type": "string" },
+    { "key": "payment_reference", "value": "", "type": "string" },
+    { "key": "payment_amount", "value": "", "type": "string" },
+    { "key": "payment_currency", "value": "USD", "type": "string" },
+    { "key": "webhook_secret", "value": "local-fake-webhook-secret", "type": "string" },
+    { "key": "reset_uid", "value": "", "type": "string" },
+    { "key": "reset_token", "value": "", "type": "string" }
+  ],
+  "item": [
+    {
+      "name": "00 - Salud y documentación",
+      "item": [
+        {
+          "name": "Health live",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{base_url}}/health/live/", "host": ["{{base_url}}"], "path": ["health", "live", ""] }
+          },
+          "response": [
+            {
+              "name": "200 OK",
+              "originalRequest": { "method": "GET", "url": { "raw": "{{base_url}}/health/live/" } },
+              "status": "OK",
+              "code": 200,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n    \"status\": \"ok\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "Health ready (DB)",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{base_url}}/health/ready/", "host": ["{{base_url}}"], "path": ["health", "ready", ""] }
+          },
+          "response": [
+            {
+              "name": "200 OK",
+              "originalRequest": { "method": "GET", "url": { "raw": "{{base_url}}/health/ready/" } },
+              "status": "OK",
+              "code": 200,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n    \"status\": \"ok\",\n    \"checks\": {\n        \"database\": \"ok\"\n    }\n}"
+            }
+          ]
+        },
+        {
+          "name": "Esquema OpenAPI (JSON)",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/schema/?format=json",
+              "host": ["{{base_url}}"],
+              "path": ["api", "schema", ""],
+              "query": [{ "key": "format", "value": "json" }]
+            }
+          }
+        },
+        {
+          "name": "Swagger UI (HTML)",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{base_url}}/api/docs/", "host": ["{{base_url}}"], "path": ["api", "docs", ""] }
+          }
+        }
+      ]
+    },
+    {
+      "name": "01 - Autenticación",
+      "item": [
+        {
+          "name": "Registrar cliente",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('201 Created', () => pm.response.to.have.status(201));",
+                  "if (pm.response.code === 201) {",
+                  "    const data = pm.response.json();",
+                  "    pm.collectionVariables.set('user_email', data.user.email);",
+                  "    pm.collectionVariables.set('access_token', data.access);",
+                  "    pm.collectionVariables.set('refresh_token', data.refresh);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"email\": \"{{$randomEmail}}\",\n    \"password\": \"{{test_password}}\",\n    \"first_name\": \"Ana\",\n    \"last_name\": \"Torres\",\n    \"phone\": \"+593991234567\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": { "raw": "{{base_url}}/api/v1/auth/register/", "host": ["{{base_url}}"], "path": ["api", "v1", "auth", "register", ""] },
+            "description": "Crea un cliente nuevo y devuelve tokens de una vez (no hace falta loguearse después). El email se genera al azar en cada envío para evitar choques."
+          },
+          "response": [
+            {
+              "name": "201 Created",
+              "originalRequest": { "method": "POST", "url": { "raw": "{{base_url}}/api/v1/auth/register/" } },
+              "status": "Created",
+              "code": 201,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n    \"user\": {\n        \"id\": 42,\n        \"email\": \"ana.torres@example.com\",\n        \"first_name\": \"Ana\",\n        \"last_name\": \"Torres\",\n        \"phone\": \"+593991234567\",\n        \"date_joined\": \"2026-11-25T19:32:10.123456Z\"\n    },\n    \"refresh\": \"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.refresh.token\",\n    \"access\": \"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.access.token\"\n}"
+            },
+            {
+              "name": "400 Email duplicado",
+              "originalRequest": { "method": "POST", "url": { "raw": "{{base_url}}/api/v1/auth/register/" } },
+              "status": "Bad Request",
+              "code": 400,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n    \"code\": \"validation_error\",\n    \"message\": \"Datos inválidos.\",\n    \"details\": {\n        \"email\": [\"Ya existe una cuenta con este email.\"]\n    }\n}"
+            }
+          ]
+        },
+        {
+          "name": "Iniciar sesión",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK', () => pm.response.to.have.status(200));",
+                  "if (pm.response.code === 200) {",
+                  "    const data = pm.response.json();",
+                  "    pm.collectionVariables.set('access_token', data.access);",
+                  "    pm.collectionVariables.set('refresh_token', data.refresh);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"email\": \"{{user_email}}\",\n    \"password\": \"{{test_password}}\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": { "raw": "{{base_url}}/api/v1/auth/login/", "host": ["{{base_url}}"], "path": ["api", "v1", "auth", "login", ""] }
+          },
+          "response": [
+            {
+              "name": "200 OK",
+              "originalRequest": { "method": "POST", "url": { "raw": "{{base_url}}/api/v1/auth/login/" } },
+              "status": "OK",
+              "code": 200,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n    \"refresh\": \"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.refresh.token\",\n    \"access\": \"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.access.token\"\n}"
+            },
+            {
+              "name": "401 Credenciales inválidas",
+              "originalRequest": { "method": "POST", "url": { "raw": "{{base_url}}/api/v1/auth/login/" } },
+              "status": "Unauthorized",
+              "code": 401,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n    \"code\": \"authentication_failed\",\n    \"message\": \"Credenciales inválidas.\",\n    \"details\": {}\n}"
+            }
+          ]
+        },
+        {
+          "name": "Refrescar token",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK', () => pm.response.to.have.status(200));",
+                  "if (pm.response.code === 200) {",
+                  "    const data = pm.response.json();",
+                  "    pm.collectionVariables.set('access_token', data.access);",
+                  "    if (data.refresh) { pm.collectionVariables.set('refresh_token', data.refresh); }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"refresh\": \"{{refresh_token}}\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": { "raw": "{{base_url}}/api/v1/auth/refresh/", "host": ["{{base_url}}"], "path": ["api", "v1", "auth", "refresh", ""] },
+            "description": "Con ROTATE_REFRESH_TOKENS activo, cada refresh invalida el refresh token anterior y devuelve uno nuevo."
+          },
+          "response": [
+            {
+              "name": "200 OK",
+              "originalRequest": { "method": "POST", "url": { "raw": "{{base_url}}/api/v1/auth/refresh/" } },
+              "status": "OK",
+              "code": 200,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n    \"refresh\": \"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.new-refresh.token\",\n    \"access\": \"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.new-access.token\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "Cerrar sesión (revocar refresh)",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"refresh\": \"{{refresh_token}}\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": { "raw": "{{base_url}}/api/v1/auth/logout/", "host": ["{{base_url}}"], "path": ["api", "v1", "auth", "logout", ""] },
+            "description": "Revoca (lista negra) el refresh token. El access token sigue funcionando hasta que expire (15 min por defecto) porque es un JWT sin estado."
+          },
+          "response": [
+            {
+              "name": "204 No Content",
+              "originalRequest": { "method": "POST", "url": { "raw": "{{base_url}}/api/v1/auth/logout/" } },
+              "status": "No Content",
+              "code": 204,
+              "header": [],
+              "body": ""
+            }
+          ]
+        },
+        {
+          "name": "Solicitar restablecer contraseña",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"email\": \"{{user_email}}\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": { "raw": "{{base_url}}/api/v1/auth/password-reset/", "host": ["{{base_url}}"], "path": ["api", "v1", "auth", "password-reset", ""] },
+            "description": "Siempre responde 202 (no revela si el email existe). En desarrollo el correo se escribe en los logs del contenedor 'web' o 'worker' (EMAIL_BACKEND=console): copia ahí el 'uid' y el 'token' del enlace para la siguiente petición."
+          },
+          "response": [
+            {
+              "name": "202 Accepted",
+              "originalRequest": { "method": "POST", "url": { "raw": "{{base_url}}/api/v1/auth/password-reset/" } },
+              "status": "Accepted",
+              "code": 202,
+              "header": [],
+              "body": ""
+            }
+          ]
+        },
+        {
+          "name": "Confirmar restablecer contraseña",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"uid\": \"{{reset_uid}}\",\n    \"token\": \"{{reset_token}}\",\n    \"new_password\": \"Otra-Pass-456!\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/auth/password-reset/confirm/",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "auth", "password-reset", "confirm", ""]
+            },
+            "description": "Completa reset_uid y reset_token (variables de colección) con los valores reales del enlace de 'Solicitar restablecer contraseña' antes de enviar. El token es de un solo uso."
+          },
+          "response": [
+            {
+              "name": "204 No Content",
+              "originalRequest": { "method": "POST", "url": { "raw": "{{base_url}}/api/v1/auth/password-reset/confirm/" } },
+              "status": "No Content",
+              "code": 204,
+              "header": [],
+              "body": ""
+            },
+            {
+              "name": "400 Enlace inválido o vencido",
+              "originalRequest": { "method": "POST", "url": { "raw": "{{base_url}}/api/v1/auth/password-reset/confirm/" } },
+              "status": "Bad Request",
+              "code": 400,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n    \"code\": \"invalid_reset_token\",\n    \"message\": \"Enlace inválido o vencido.\",\n    \"details\": {}\n}"
+            }
+          ]
+        },
+        {
+          "name": "Ver mi perfil",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{base_url}}/api/v1/me/", "host": ["{{base_url}}"], "path": ["api", "v1", "me", ""] }
+          },
+          "response": [
+            {
+              "name": "200 OK",
+              "originalRequest": { "method": "GET", "url": { "raw": "{{base_url}}/api/v1/me/" } },
+              "status": "OK",
+              "code": 200,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n    \"id\": 42,\n    \"email\": \"ana.torres@example.com\",\n    \"first_name\": \"Ana\",\n    \"last_name\": \"Torres\",\n    \"phone\": \"+593991234567\",\n    \"date_joined\": \"2026-11-25T19:32:10.123456Z\"\n}"
+            },
+            {
+              "name": "401 No autenticado",
+              "originalRequest": { "method": "GET", "url": { "raw": "{{base_url}}/api/v1/me/" } },
+              "status": "Unauthorized",
+              "code": 401,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n    \"code\": \"not_authenticated\",\n    \"message\": \"Autenticación requerida.\",\n    \"details\": {}\n}"
+            }
+          ]
+        },
+        {
+          "name": "Actualizar mi perfil",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"first_name\": \"Ana María\",\n    \"phone\": \"+593998887766\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": { "raw": "{{base_url}}/api/v1/me/", "host": ["{{base_url}}"], "path": ["api", "v1", "me", ""] },
+            "description": "El email no es editable por este endpoint (se ignora si se envía)."
+          },
+          "response": [
+            {
+              "name": "200 OK",
+              "originalRequest": { "method": "PATCH", "url": { "raw": "{{base_url}}/api/v1/me/" } },
+              "status": "OK",
+              "code": 200,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n    \"id\": 42,\n    \"email\": \"ana.torres@example.com\",\n    \"first_name\": \"Ana María\",\n    \"last_name\": \"Torres\",\n    \"phone\": \"+593998887766\",\n    \"date_joined\": \"2026-11-25T19:32:10.123456Z\"\n}"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "02 - Direcciones",
+      "item": [
+        {
+          "name": "Listar mis direcciones",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{base_url}}/api/v1/addresses/", "host": ["{{base_url}}"], "path": ["api", "v1", "addresses", ""] }
+          },
+          "response": [
+            {
+              "name": "200 OK",
+              "originalRequest": { "method": "GET", "url": { "raw": "{{base_url}}/api/v1/addresses/" } },
+              "status": "OK",
+              "code": 200,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n    \"count\": 1,\n    \"next\": null,\n    \"previous\": null,\n    \"results\": [\n        {\n            \"id\": 7,\n            \"address_line\": \"Av. Amazonas N34-120 y Av. Atahualpa\",\n            \"city\": \"Quito\",\n            \"reference\": \"Edificio Twin Towers, piso 5\",\n            \"latitude\": \"-0.180653\",\n            \"longitude\": \"-78.467838\",\n            \"created_at\": \"2026-11-25T19:40:00Z\",\n            \"updated_at\": \"2026-11-25T19:40:00Z\"\n        }\n    ]\n}"
+            }
+          ]
+        },
+        {
+          "name": "Crear dirección",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('201 Created', () => pm.response.to.have.status(201));",
+                  "if (pm.response.code === 201) {",
+                  "    pm.collectionVariables.set('address_id', pm.response.json().id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"address_line\": \"Av. Amazonas N34-120 y Av. Atahualpa\",\n    \"city\": \"Quito\",\n    \"reference\": \"Edificio Twin Towers, piso 5\",\n    \"latitude\": \"-0.180653\",\n    \"longitude\": \"-78.467838\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": { "raw": "{{base_url}}/api/v1/addresses/", "host": ["{{base_url}}"], "path": ["api", "v1", "addresses", ""] },
+            "description": "latitude/longitude son opcionales, pero si se envían deben ir juntas."
+          },
+          "response": [
+            {
+              "name": "201 Created",
+              "originalRequest": { "method": "POST", "url": { "raw": "{{base_url}}/api/v1/addresses/" } },
+              "status": "Created",
+              "code": 201,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n    \"id\": 7,\n    \"address_line\": \"Av. Amazonas N34-120 y Av. Atahualpa\",\n    \"city\": \"Quito\",\n    \"reference\": \"Edificio Twin Towers, piso 5\",\n    \"latitude\": \"-0.180653\",\n    \"longitude\": \"-78.467838\",\n    \"created_at\": \"2026-11-25T19:40:00Z\",\n    \"updated_at\": \"2026-11-25T19:40:00Z\"\n}"
+            },
+            {
+              "name": "400 Coordenadas incompletas",
+              "originalRequest": { "method": "POST", "url": { "raw": "{{base_url}}/api/v1/addresses/" } },
+              "status": "Bad Request",
+              "code": 400,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n    \"code\": \"validation_error\",\n    \"message\": \"Datos inválidos.\",\n    \"details\": {\n        \"non_field_errors\": [\"Latitud y longitud deben enviarse juntas.\"]\n    }\n}"
+            }
+          ]
+        },
+        {
+          "name": "Ver una dirección",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/addresses/{{address_id}}/",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "addresses", "{{address_id}}", ""]
+            }
+          },
+          "response": [
+            {
+              "name": "404 No encontrada / de otro usuario",
+              "originalRequest": { "method": "GET", "url": { "raw": "{{base_url}}/api/v1/addresses/999999/" } },
+              "status": "Not Found",
+              "code": 404,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n    \"code\": \"not_found\",\n    \"message\": \"Recurso no encontrado.\",\n    \"details\": {}\n}"
+            }
+          ]
+        },
+        {
+          "name": "Actualizar una dirección",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"reference\": \"Junto a la farmacia\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/addresses/{{address_id}}/",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "addresses", "{{address_id}}", ""]
+            }
+          }
+        },
+        {
+          "name": "(Opcional) Eliminar una dirección",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/addresses/{{address_id}}/",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "addresses", "{{address_id}}", ""]
+            },
+            "description": "No la ejecutes si vas a continuar con Checkout: necesitas address_id para cotizar."
+          },
+          "response": [
+            {
+              "name": "204 No Content",
+              "originalRequest": { "method": "DELETE", "url": { "raw": "{{base_url}}/api/v1/addresses/{{address_id}}/" } },
+              "status": "No Content",
+              "code": 204,
+              "header": [],
+              "body": ""
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "03 - Catálogo (público)",
+      "item": [
+        {
+          "name": "Listar categorías",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{base_url}}/api/v1/categories/", "host": ["{{base_url}}"], "path": ["api", "v1", "categories", ""] }
+          },
+          "response": [
+            {
+              "name": "200 OK",
+              "originalRequest": { "method": "GET", "url": { "raw": "{{base_url}}/api/v1/categories/" } },
+              "status": "OK",
+              "code": 200,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n    \"count\": 2,\n    \"next\": null,\n    \"previous\": null,\n    \"results\": [\n        { \"id\": 1, \"name\": \"Cafe\", \"slug\": \"cafe\", \"parent\": null },\n        { \"id\": 2, \"name\": \"Miel\", \"slug\": \"miel\", \"parent\": null }\n    ]\n}"
+            }
+          ]
+        },
+        {
+          "name": "Listar comercios",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "    const own = pm.response.json().results.find(s => s.store_type === 'OWN');",
+                  "    if (own) { pm.collectionVariables.set('own_store_slug', own.slug); }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{base_url}}/api/v1/stores/", "host": ["{{base_url}}"], "path": ["api", "v1", "stores", ""] }
+          },
+          "response": [
+            {
+              "name": "200 OK",
+              "originalRequest": { "method": "GET", "url": { "raw": "{{base_url}}/api/v1/stores/" } },
+              "status": "OK",
+              "code": 200,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n    \"count\": 2,\n    \"next\": null,\n    \"previous\": null,\n    \"results\": [\n        { \"id\": 1, \"name\": \"Tienda propia\", \"slug\": \"tienda-propia\", \"store_type\": \"OWN\" },\n        { \"id\": 2, \"name\": \"Supermercado fixture (simulado)\", \"slug\": \"fixture-store\", \"store_type\": \"EXTERNAL\" }\n    ]\n}"
+            }
+          ]
+        },
+        {
+          "name": "Listar productos propios disponibles",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK', () => pm.response.to.have.status(200));",
+                  "const data = pm.response.json();",
+                  "if (data.results && data.results.length > 0) {",
+                  "    pm.collectionVariables.set('product_id', data.results[0].id);",
+                  "} else {",
+                  "    console.warn('No hay productos propios disponibles: corre seed_demo o import_catalog primero.');",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/products/?store={{own_store_slug}}&availability=AVAILABLE&page_size=5",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "products", ""],
+              "query": [
+                { "key": "store", "value": "{{own_store_slug}}" },
+                { "key": "availability", "value": "AVAILABLE" },
+                { "key": "page_size", "value": "5" }
+              ]
+            },
+            "description": "Filtra por la tienda propia y disponibilidad garantizada (así el carrito/checkout no falla por falta de stock)."
+          },
+          "response": [
+            {
+              "name": "200 OK",
+              "originalRequest": { "method": "GET", "url": { "raw": "{{base_url}}/api/v1/products/?store=tienda-propia&availability=AVAILABLE&page_size=5" } },
+              "status": "OK",
+              "code": 200,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n    \"count\": 1,\n    \"next\": null,\n    \"previous\": null,\n    \"results\": [\n        {\n            \"id\": 15,\n            \"name\": \"Miel de abeja 500 g\",\n            \"brand\": \"Pangea\",\n            \"internal_sku\": \"OWN-001\",\n            \"barcode\": \"\",\n            \"unit\": \"500 g\",\n            \"image\": null,\n            \"status\": \"ACTIVE\",\n            \"category\": { \"id\": 2, \"name\": \"Miel\", \"slug\": \"miel\" },\n            \"is_provisional\": false,\n            \"min_price\": \"6.50\"\n        }\n    ]\n}"
+            }
+          ]
+        },
+        {
+          "name": "Buscar productos (texto)",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/products/?search=miel",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "products", ""],
+              "query": [{ "key": "search", "value": "miel" }]
+            }
+          }
+        },
+        {
+          "name": "Filtrar por precio y ordenar",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/products/?min_price=1&max_price=50&ordering=price&page_size=10",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "products", ""],
+              "query": [
+                { "key": "min_price", "value": "1" },
+                { "key": "max_price", "value": "50" },
+                { "key": "ordering", "value": "price" },
+                { "key": "page_size", "value": "10" }
+              ]
+            }
+          },
+          "response": [
+            {
+              "name": "400 Filtro inválido",
+              "originalRequest": { "method": "GET", "url": { "raw": "{{base_url}}/api/v1/products/?min_price=abc" } },
+              "status": "Bad Request",
+              "code": 400,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n    \"code\": \"validation_error\",\n    \"message\": \"Datos inválidos.\",\n    \"details\": {\n        \"min_price\": [\"A valid number is required.\"]\n    }\n}"
+            }
+          ]
+        },
+        {
+          "name": "Ver detalle de un producto",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/products/{{product_id}}/",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "products", "{{product_id}}", ""]
+            }
+          },
+          "response": [
+            {
+              "name": "200 OK",
+              "originalRequest": { "method": "GET", "url": { "raw": "{{base_url}}/api/v1/products/15/" } },
+              "status": "OK",
+              "code": 200,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n    \"id\": 15,\n    \"name\": \"Miel de abeja 500 g\",\n    \"brand\": \"Pangea\",\n    \"internal_sku\": \"OWN-001\",\n    \"barcode\": \"\",\n    \"unit\": \"500 g\",\n    \"image\": null,\n    \"status\": \"ACTIVE\",\n    \"category\": { \"id\": 2, \"name\": \"Miel\", \"slug\": \"miel\" },\n    \"is_provisional\": false,\n    \"min_price\": \"6.50\",\n    \"description\": \"\",\n    \"offers\": [\n        {\n            \"id\": 101,\n            \"product_id\": 15,\n            \"store\": { \"id\": 1, \"name\": \"Tienda propia\", \"slug\": \"tienda-propia\", \"store_type\": \"OWN\" },\n            \"external_id\": \"OWN-001\",\n            \"price\": \"6.50\",\n            \"availability\": \"AVAILABLE\",\n            \"availability_guaranteed\": true,\n            \"source_url\": \"\",\n            \"last_seen_at\": null,\n            \"updated_at\": \"2026-11-25T19:00:00Z\"\n        }\n    ]\n}"
+            }
+          ]
+        },
+        {
+          "name": "Ver ofertas de un producto",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK', () => pm.response.to.have.status(200));",
+                  "const data = pm.response.json();",
+                  "if (data.results && data.results.length > 0) {",
+                  "    const own = data.results.find(o => o.store.store_type === 'OWN' && o.availability_guaranteed) || data.results[0];",
+                  "    pm.collectionVariables.set('offer_id', own.id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/products/{{product_id}}/offers/",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "products", "{{product_id}}", "offers", ""]
+            },
+            "description": "Guarda offer_id (preferentemente de la tienda propia, con availability_guaranteed=true) para usarlo en el carrito."
+          },
+          "response": [
+            {
+              "name": "200 OK",
+              "originalRequest": { "method": "GET", "url": { "raw": "{{base_url}}/api/v1/products/15/offers/" } },
+              "status": "OK",
+              "code": 200,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n    \"count\": 1,\n    \"next\": null,\n    \"previous\": null,\n    \"results\": [\n        {\n            \"id\": 101,\n            \"product_id\": 15,\n            \"store\": { \"id\": 1, \"name\": \"Tienda propia\", \"slug\": \"tienda-propia\", \"store_type\": \"OWN\" },\n            \"external_id\": \"OWN-001\",\n            \"price\": \"6.50\",\n            \"availability\": \"AVAILABLE\",\n            \"availability_guaranteed\": true,\n            \"source_url\": \"\",\n            \"last_seen_at\": null,\n            \"updated_at\": \"2026-11-25T19:00:00Z\"\n        }\n    ]\n}"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "04 - Carrito",
+      "item": [
+        {
+          "name": "Ver mi carrito",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{base_url}}/api/v1/cart/", "host": ["{{base_url}}"], "path": ["api", "v1", "cart", ""] }
+          },
+          "response": [
+            {
+              "name": "200 OK (vacío)",
+              "originalRequest": { "method": "GET", "url": { "raw": "{{base_url}}/api/v1/cart/" } },
+              "status": "OK",
+              "code": 200,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n    \"id\": 3,\n    \"items\": [],\n    \"subtotal\": \"0.00\",\n    \"has_issues\": false\n}"
+            }
+          ]
+        },
+        {
+          "name": "Agregar oferta al carrito",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('201 Created', () => pm.response.to.have.status(201));",
+                  "if (pm.response.code === 201) {",
+                  "    const offerId = Number(pm.collectionVariables.get('offer_id'));",
+                  "    const match = pm.response.json().items.find(i => i.offer_id === offerId);",
+                  "    if (match) { pm.collectionVariables.set('cart_item_id', match.id); }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"offer_id\": {{offer_id}},\n    \"quantity\": 1\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": { "raw": "{{base_url}}/api/v1/cart/items/", "host": ["{{base_url}}"], "path": ["api", "v1", "cart", "items", ""] },
+            "description": "El precio nunca se envía desde el cliente: siempre se toma del servidor. Si ya existe una línea para esta oferta, suma la cantidad."
+          },
+          "response": [
+            {
+              "name": "201 Created",
+              "originalRequest": { "method": "POST", "url": { "raw": "{{base_url}}/api/v1/cart/items/" } },
+              "status": "Created",
+              "code": 201,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n    \"id\": 3,\n    \"items\": [\n        {\n            \"id\": 9,\n            \"offer_id\": 101,\n            \"product_id\": 15,\n            \"product_name\": \"Miel de abeja 500 g\",\n            \"unit\": \"500 g\",\n            \"store\": { \"id\": 1, \"name\": \"Tienda propia\", \"slug\": \"tienda-propia\", \"store_type\": \"OWN\" },\n            \"quantity\": 1,\n            \"unit_price\": \"6.50\",\n            \"line_total\": \"6.50\",\n            \"availability\": \"AVAILABLE\",\n            \"issues\": []\n        }\n    ],\n    \"subtotal\": \"6.50\",\n    \"has_issues\": false\n}"
+            },
+            {
+              "name": "409 Stock insuficiente",
+              "originalRequest": { "method": "POST", "url": { "raw": "{{base_url}}/api/v1/cart/items/" } },
+              "status": "Conflict",
+              "code": 409,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n    \"code\": \"insufficient_stock\",\n    \"message\": \"Stock insuficiente.\",\n    \"details\": { \"available\": 2 }\n}"
+            }
+          ]
+        },
+        {
+          "name": "Actualizar cantidad de una línea",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"quantity\": 2\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/cart/items/{{cart_item_id}}/",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "cart", "items", "{{cart_item_id}}", ""]
+            }
+          }
+        },
+        {
+          "name": "(Opcional) Quitar una línea",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/cart/items/{{cart_item_id}}/",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "cart", "items", "{{cart_item_id}}", ""]
+            },
+            "description": "No la ejecutes si vas a continuar con Checkout: necesitas el carrito con líneas para cotizar."
+          }
+        }
+      ]
+    },
+    {
+      "name": "05 - Checkout y Pedidos",
+      "item": [
+        {
+          "name": "Crear cotización",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('201 Created', () => pm.response.to.have.status(201));",
+                  "if (pm.response.code === 201) {",
+                  "    pm.collectionVariables.set('quote_id', pm.response.json().id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"address_id\": {{address_id}}\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": { "raw": "{{base_url}}/api/v1/checkout/quote/", "host": ["{{base_url}}"], "path": ["api", "v1", "checkout", "quote", ""] },
+            "description": "Congela precios, impuestos y tarifa de entrega durante QUOTE_TTL_SECONDS (600 s por defecto)."
+          },
+          "response": [
+            {
+              "name": "201 Created",
+              "originalRequest": { "method": "POST", "url": { "raw": "{{base_url}}/api/v1/checkout/quote/" } },
+              "status": "Created",
+              "code": 201,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n    \"id\": \"b1f6e2a4-2a6a-4e36-9f0b-0f6f7a2b1c33\",\n    \"address_id\": 7,\n    \"lines\": [\n        {\n            \"offer_id\": 101,\n            \"product_id\": 15,\n            \"product_name\": \"Miel de abeja 500 g\",\n            \"store\": \"Tienda propia\",\n            \"store_type\": \"OWN\",\n            \"unit\": \"500 g\",\n            \"quantity\": 2,\n            \"unit_price\": \"6.50\",\n            \"tax_rate\": \"0.0000\",\n            \"tax_amount\": \"0.00\",\n            \"line_total\": \"13.00\"\n        }\n    ],\n    \"currency\": \"USD\",\n    \"subtotal\": \"13.00\",\n    \"tax_total\": \"0.00\",\n    \"delivery_fee\": \"0.00\",\n    \"total\": \"13.00\",\n    \"delivery_zone\": \"\",\n    \"has_external_items\": false,\n    \"warnings\": [],\n    \"expires_at\": \"2026-11-25T20:10:00Z\"\n}"
+            },
+            {
+              "name": "400 Carrito vacío",
+              "originalRequest": { "method": "POST", "url": { "raw": "{{base_url}}/api/v1/checkout/quote/" } },
+              "status": "Bad Request",
+              "code": 400,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n    \"code\": \"cart_empty\",\n    \"message\": \"El carrito está vacío.\",\n    \"details\": {}\n}"
+            }
+          ]
+        },
+        {
+          "name": "Crear pedido",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('201 Created o 200 OK (reintento idempotente)', () => [200, 201].includes(pm.response.code));",
+                  "if ([200, 201].includes(pm.response.code)) {",
+                  "    const data = pm.response.json();",
+                  "    pm.collectionVariables.set('order_id', data.id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "{{$guid}}", "description": "Debe ser única por intento de compra; aquí se genera sola en cada envío." }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"quote_id\": \"{{quote_id}}\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": { "raw": "{{base_url}}/api/v1/orders/", "host": ["{{base_url}}"], "path": ["api", "v1", "orders", ""] },
+            "description": "201 si se crea; 200 si repites la misma Idempotency-Key con el mismo cuerpo (devuelve el pedido ya creado); 409 si la cotización venció o cambió (revisa 'details.quote' para la nueva cotización)."
+          },
+          "response": [
+            {
+              "name": "201 Created",
+              "originalRequest": { "method": "POST", "url": { "raw": "{{base_url}}/api/v1/orders/" } },
+              "status": "Created",
+              "code": 201,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n    \"id\": \"6f1a9e2a-7e2b-4d3a-9c7e-9b2f6a0c1d44\",\n    \"status\": \"PENDING_PAYMENT\",\n    \"currency\": \"USD\",\n    \"subtotal\": \"13.00\",\n    \"tax_total\": \"0.00\",\n    \"delivery_fee\": \"0.00\",\n    \"total\": \"13.00\",\n    \"shipping\": {\n        \"address_line\": \"Av. Amazonas N34-120 y Av. Atahualpa\",\n        \"city\": \"Quito\",\n        \"reference\": \"Edificio Twin Towers, piso 5\",\n        \"latitude\": \"-0.180653\",\n        \"longitude\": \"-78.467838\",\n        \"zone\": \"\"\n    },\n    \"items\": [\n        {\n            \"id\": 1,\n            \"offer\": 101,\n            \"product_name\": \"Miel de abeja 500 g\",\n            \"product_sku\": \"OWN-001\",\n            \"product_brand\": \"Pangea\",\n            \"store_name\": \"Tienda propia\",\n            \"store_type\": \"OWN\",\n            \"unit\": \"500 g\",\n            \"quantity\": 2,\n            \"unit_price\": \"6.50\",\n            \"tax_rate\": \"0.0000\",\n            \"tax_amount\": \"0.00\",\n            \"line_total\": \"13.00\"\n        }\n    ],\n    \"has_external_items\": false,\n    \"external_confirmation\": \"NOT_REQUIRED\",\n    \"refund_status\": \"NONE\",\n    \"warnings\": [],\n    \"payment_expires_at\": \"2026-11-25T20:30:00Z\",\n    \"paid_at\": null,\n    \"cancelled_at\": null,\n    \"created_at\": \"2026-11-25T20:00:00Z\",\n    \"updated_at\": \"2026-11-25T20:00:00Z\",\n    \"history\": [\n        { \"from_status\": \"\", \"to_status\": \"PENDING_PAYMENT\", \"reason\": \"\", \"created_at\": \"2026-11-25T20:00:00Z\" }\n    ]\n}"
+            },
+            {
+              "name": "409 Cotización vencida (incluye cotización nueva)",
+              "originalRequest": { "method": "POST", "url": { "raw": "{{base_url}}/api/v1/orders/" } },
+              "status": "Conflict",
+              "code": 409,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n    \"code\": \"quote_expired\",\n    \"message\": \"La cotización venció.\",\n    \"details\": {\n        \"quote\": {\n            \"id\": \"c2a7f3b5-3b7b-4f47-8b1c-1a7b8c3d2e55\",\n            \"address_id\": 7,\n            \"lines\": [],\n            \"currency\": \"USD\",\n            \"subtotal\": \"13.00\",\n            \"tax_total\": \"0.00\",\n            \"delivery_fee\": \"0.00\",\n            \"total\": \"13.00\",\n            \"delivery_zone\": \"\",\n            \"has_external_items\": false,\n            \"warnings\": [],\n            \"expires_at\": \"2026-11-25T20:40:00Z\"\n        }\n    }\n}"
+            },
+            {
+              "name": "400 Falta cabecera Idempotency-Key",
+              "originalRequest": { "method": "POST", "url": { "raw": "{{base_url}}/api/v1/orders/" } },
+              "status": "Bad Request",
+              "code": 400,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n    \"code\": \"idempotency_key_required\",\n    \"message\": \"Cabecera Idempotency-Key obligatoria (8-64 caracteres: letras, números . _ : -).\",\n    \"details\": {}\n}"
+            }
+          ]
+        },
+        {
+          "name": "Listar mis pedidos",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{base_url}}/api/v1/orders/", "host": ["{{base_url}}"], "path": ["api", "v1", "orders", ""] }
+          }
+        },
+        {
+          "name": "Ver detalle de un pedido",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/orders/{{order_id}}/",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "orders", "{{order_id}}", ""]
+            }
+          }
+        },
+        {
+          "name": "(Opcional) Cancelar pedido pendiente de pago",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"reason\": \"Ya no lo necesito\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/orders/{{order_id}}/cancel/",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "orders", "{{order_id}}", "cancel", ""]
+            },
+            "description": "Solo funciona si el pedido sigue en PENDING_PAYMENT. No la ejecutes si quieres seguir probando la carpeta de Pagos con este mismo pedido."
+          },
+          "response": [
+            {
+              "name": "409 Ya no se puede cancelar",
+              "originalRequest": { "method": "POST", "url": { "raw": "{{base_url}}/api/v1/orders/{{order_id}}/cancel/" } },
+              "status": "Conflict",
+              "code": 409,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n    \"code\": \"cancellation_not_allowed\",\n    \"message\": \"Un pedido pagado no se cancela automáticamente; contacte a soporte.\",\n    \"details\": {}\n}"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "06 - Pagos",
+      "item": [
+        {
+          "name": "Listar intentos de pago del pedido",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/orders/{{order_id}}/payments/",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "orders", "{{order_id}}", "payments", ""]
+            }
+          }
+        },
+        {
+          "name": "Crear intento de pago (fake)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('201 Created o 200 OK (reintento idempotente)', () => [200, 201].includes(pm.response.code));",
+                  "if ([200, 201].includes(pm.response.code)) {",
+                  "    const data = pm.response.json();",
+                  "    pm.collectionVariables.set('payment_id', data.id);",
+                  "    pm.collectionVariables.set('payment_reference', data.reference);",
+                  "    pm.collectionVariables.set('payment_amount', data.amount);",
+                  "    pm.collectionVariables.set('payment_currency', data.currency);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "{{$guid}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"provider\": \"fake\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/orders/{{order_id}}/payments/",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "orders", "{{order_id}}", "payments", ""]
+            },
+            "description": "El monto nunca lo decide el cliente: se toma del total del pedido. 'datafast' devolvería 400 provider_unavailable porque no está implementado (ver DECISIONS.md)."
+          },
+          "response": [
+            {
+              "name": "201 Created",
+              "originalRequest": { "method": "POST", "url": { "raw": "{{base_url}}/api/v1/orders/{{order_id}}/payments/" } },
+              "status": "Created",
+              "code": 201,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n    \"id\": \"d4e5f6a7-8b9c-4d1e-9f2a-3b4c5d6e7f88\",\n    \"provider\": \"fake\",\n    \"reference\": \"PGA-AB12CD34EF56GH78IJ9K\",\n    \"amount\": \"13.00\",\n    \"currency\": \"USD\",\n    \"status\": \"PENDING\",\n    \"checkout_url\": \"http://localhost:8000/fake-checkout/PGA-AB12CD34EF56GH78IJ9K\",\n    \"expires_at\": \"2026-11-25T20:30:00Z\",\n    \"created_at\": \"2026-11-25T20:05:00Z\",\n    \"updated_at\": \"2026-11-25T20:05:00Z\"\n}"
+            },
+            {
+              "name": "409 El pedido no admite pagos",
+              "originalRequest": { "method": "POST", "url": { "raw": "{{base_url}}/api/v1/orders/{{order_id}}/payments/" } },
+              "status": "Conflict",
+              "code": 409,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n    \"code\": \"order_not_payable\",\n    \"message\": \"El pedido no admite pagos.\",\n    \"details\": {}\n}"
+            }
+          ]
+        },
+        {
+          "name": "Simular webhook - pago exitoso",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const secret = pm.collectionVariables.get('webhook_secret');",
+                  "const reference = pm.collectionVariables.get('payment_reference');",
+                  "const amount = pm.collectionVariables.get('payment_amount');",
+                  "const currency = pm.collectionVariables.get('payment_currency') || 'USD';",
+                  "",
+                  "const payload = {",
+                  "    event_id: pm.variables.replaceIn('{{$guid}}'),",
+                  "    reference: reference,",
+                  "    status: 'SUCCEEDED',",
+                  "    amount: amount,",
+                  "    currency: currency",
+                  "};",
+                  "",
+                  "const raw = JSON.stringify(payload);",
+                  "pm.request.body.update(raw);",
+                  "",
+                  "const signature = CryptoJS.HmacSHA256(raw, secret).toString(CryptoJS.enc.Hex);",
+                  "pm.request.headers.upsert({ key: 'X-Fake-Signature', value: signature });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{}", "options": { "raw": { "language": "json" } } },
+            "url": {
+              "raw": "{{base_url}}/api/v1/webhooks/payments/fake/",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "webhooks", "payments", "fake", ""]
+            },
+            "description": "El cuerpo y la firma (X-Fake-Signature) se generan solos en el pre-request script usando webhook_secret. Primer envío: result=PROCESSED (paga el pedido, descuenta stock y crea la entrega). Si lo repites, como el pago ya estaba marcado exitoso: result=IGNORED (no se cobra ni se procesa dos veces)."
+          },
+          "response": [
+            {
+              "name": "200 PROCESSED",
+              "originalRequest": { "method": "POST", "url": { "raw": "{{base_url}}/api/v1/webhooks/payments/fake/" } },
+              "status": "OK",
+              "code": 200,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n    \"result\": \"PROCESSED\"\n}"
+            },
+            {
+              "name": "200 IGNORED (reenvío del mismo pago)",
+              "originalRequest": { "method": "POST", "url": { "raw": "{{base_url}}/api/v1/webhooks/payments/fake/" } },
+              "status": "OK",
+              "code": 200,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n    \"result\": \"IGNORED\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "Simular webhook - pago fallido",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const secret = pm.collectionVariables.get('webhook_secret');",
+                  "const reference = pm.collectionVariables.get('payment_reference');",
+                  "const amount = pm.collectionVariables.get('payment_amount');",
+                  "const currency = pm.collectionVariables.get('payment_currency') || 'USD';",
+                  "",
+                  "const payload = {",
+                  "    event_id: pm.variables.replaceIn('{{$guid}}'),",
+                  "    reference: reference,",
+                  "    status: 'FAILED',",
+                  "    amount: amount,",
+                  "    currency: currency",
+                  "};",
+                  "",
+                  "const raw = JSON.stringify(payload);",
+                  "pm.request.body.update(raw);",
+                  "",
+                  "const signature = CryptoJS.HmacSHA256(raw, secret).toString(CryptoJS.enc.Hex);",
+                  "pm.request.headers.upsert({ key: 'X-Fake-Signature', value: signature });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{}", "options": { "raw": { "language": "json" } } },
+            "url": {
+              "raw": "{{base_url}}/api/v1/webhooks/payments/fake/",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "webhooks", "payments", "fake", ""]
+            },
+            "description": "Útil para probar un intento de pago distinto que falló: deja el pedido en PENDING_PAYMENT y libre para reintentar con 'Crear intento de pago' otra vez."
+          },
+          "response": [
+            {
+              "name": "200 PROCESSED",
+              "originalRequest": { "method": "POST", "url": { "raw": "{{base_url}}/api/v1/webhooks/payments/fake/" } },
+              "status": "OK",
+              "code": 200,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n    \"result\": \"PROCESSED\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "Simular webhook - firma inválida (debe rechazar)",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-Fake-Signature", "value": "firma-invalida-de-ejemplo" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"event_id\": \"demo-invalid-signature\",\n    \"reference\": \"{{payment_reference}}\",\n    \"status\": \"SUCCEEDED\",\n    \"amount\": \"{{payment_amount}}\",\n    \"currency\": \"{{payment_currency}}\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/webhooks/payments/fake/",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "webhooks", "payments", "fake", ""]
+            },
+            "description": "Demuestra que un webhook falsificado (sin firma válida) se rechaza con 401 y nunca marca el pedido como pagado."
+          },
+          "response": [
+            {
+              "name": "401 Webhook no auténtico",
+              "originalRequest": { "method": "POST", "url": { "raw": "{{base_url}}/api/v1/webhooks/payments/fake/" } },
+              "status": "Unauthorized",
+              "code": 401,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n    \"code\": \"invalid_webhook\",\n    \"message\": \"Webhook no auténtico.\",\n    \"details\": {}\n}"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "07 - Entrega",
+      "item": [
+        {
+          "name": "Ver entrega del pedido",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/orders/{{order_id}}/delivery/",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "orders", "{{order_id}}", "delivery", ""]
+            },
+            "description": "Solo existe después de que el pago se confirmó (webhook PROCESSED). Antes de eso devuelve 404 delivery_not_created."
+          },
+          "response": [
+            {
+              "name": "200 OK",
+              "originalRequest": { "method": "GET", "url": { "raw": "{{base_url}}/api/v1/orders/{{order_id}}/delivery/" } },
+              "status": "OK",
+              "code": 200,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n    \"status\": \"PENDING\",\n    \"fee\": \"0.00\",\n    \"assigned_at\": null,\n    \"picked_up_at\": null,\n    \"delivered_at\": null,\n    \"events\": [\n        { \"status\": \"PENDING\", \"created_at\": \"2026-11-25T20:06:00Z\" }\n    ]\n}"
+            },
+            {
+              "name": "404 Entrega aún no creada",
+              "originalRequest": { "method": "GET", "url": { "raw": "{{base_url}}/api/v1/orders/{{order_id}}/delivery/" } },
+              "status": "Not Found",
+              "code": 404,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n    \"code\": \"delivery_not_created\",\n    \"message\": \"La entrega aún no existe (se crea al confirmarse el pago).\",\n    \"details\": {}\n}"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
