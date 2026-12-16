@@ -34,7 +34,7 @@ def _move(inv: Inventory, movement_type, quantity, *, order=None, actor=None, re
 
 @transaction.atomic
 def reserve_for_order(order, lines: list[tuple[int, int]], actor=None) -> None:
-    """lines: [(offer_id, quantity)] solo de ofertas propias. Todo o nada."""
+    """lines: [(offer_id, quantity)]. Todo o nada."""
     if not lines:
         return
     by_offer = {inv.offer_id: inv for inv in _lock(offer_ids=[o for o, _ in lines]).values()}

@@ -1,5 +1,6 @@
 import uuid
 
+from django.core.validators import FileExtensionValidator
 from django.db import models
 from django.db.models import Q
 
@@ -24,6 +25,13 @@ class PaymentAttempt(models.Model):
     currency = models.CharField(max_length=3, default="USD")
     status = models.CharField(max_length=10, choices=Status.choices, default=Status.CREATED, db_index=True)
     checkout_url = models.URLField(max_length=500, blank=True)
+    instructions = models.TextField(blank=True, help_text="Instrucciones mostradas al cliente (p. ej. datos bancarios).")
+    receipt = models.FileField(
+        upload_to="payment_receipts/",
+        blank=True,
+        validators=[FileExtensionValidator(["pdf", "jpg", "jpeg", "png"])],
+        help_text="Comprobante de transferencia subido por el cliente.",
+    )
     provider_payload = models.JSONField(default=dict, blank=True, help_text="Metadatos sanitizados; nunca PAN/CVV/secretos.")
     expires_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -31,7 +39,10 @@ class PaymentAttempt(models.Model):
 
     class Meta:
         ordering = ["-created_at"]
-        permissions = [("refund_paymentattempt", "Can refund payment attempts")]
+        permissions = [
+            ("refund_paymentattempt", "Can refund payment attempts"),
+            ("confirm_paymentattempt", "Can confirm or reject bank transfers"),
+        ]
         constraints = [
             models.UniqueConstraint(
                 fields=["order"],

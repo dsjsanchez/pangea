@@ -26,7 +26,7 @@ class CartItemSerializer(serializers.Serializer):
     quantity = serializers.IntegerField(source="item.quantity")
     unit_price = serializers.DecimalField(max_digits=12, decimal_places=2)
     line_total = serializers.DecimalField(max_digits=14, decimal_places=2)
-    availability = serializers.CharField(source="offer.effective_availability")
+    available_stock = serializers.IntegerField(source="offer.available_stock")
     issues = serializers.ListField(child=serializers.CharField())
 
 

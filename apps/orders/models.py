@@ -19,7 +19,6 @@ class Quote(models.Model):
     delivery_fee = models.DecimalField(max_digits=10, decimal_places=2)
     total = models.DecimalField(max_digits=14, decimal_places=2)
     delivery_zone = models.CharField(max_length=120, blank=True)
-    has_external_items = models.BooleanField(default=False)
     expires_at = models.DateTimeField()
     consumed_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -38,12 +37,6 @@ class Order(models.Model):
         DELIVERED = "DELIVERED", "Entregado"
         CANCELLED = "CANCELLED", "Cancelado"
         PAYMENT_REVIEW = "PAYMENT_REVIEW", "Pago en revisión"
-
-    class ExternalConfirmation(models.TextChoices):
-        NOT_REQUIRED = "NOT_REQUIRED", "No requerida"
-        PENDING = "PENDING", "Pendiente"
-        CONFIRMED = "CONFIRMED", "Confirmada"
-        REJECTED = "REJECTED", "Rechazada"
 
     class RefundStatus(models.TextChoices):
         NONE = "NONE", "Sin devolución"
@@ -70,10 +63,6 @@ class Order(models.Model):
     shipping_longitude = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
     delivery_zone = models.CharField(max_length=120, blank=True)
 
-    has_external_items = models.BooleanField(default=False)
-    external_confirmation = models.CharField(
-        max_length=12, choices=ExternalConfirmation.choices, default=ExternalConfirmation.NOT_REQUIRED
-    )
     refund_status = models.CharField(max_length=10, choices=RefundStatus.choices, default=RefundStatus.NONE)
     payment_expires_at = models.DateTimeField()
     paid_at = models.DateTimeField(null=True, blank=True)
@@ -105,8 +94,7 @@ class OrderItem(models.Model):
     product_name = models.CharField(max_length=255)
     product_sku = models.CharField(max_length=64)
     product_brand = models.CharField(max_length=120, blank=True)
-    store_name = models.CharField(max_length=120)
-    store_type = models.CharField(max_length=10)
+    provider_name = models.CharField(max_length=120, help_text="Nombre del proveedor que surtió esta línea.")
     unit = models.CharField(max_length=32, blank=True)
     quantity = models.PositiveIntegerField()
     unit_price = models.DecimalField(max_digits=12, decimal_places=2)

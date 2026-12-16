@@ -35,7 +35,7 @@ def test_add_item_merges_lines_and_uses_server_price(user, auth_client):
 
 def test_cart_validations(auth_client):
     own = factories.make_own_offer(stock=2)
-    gone = factories.make_external_offer(availability="UNAVAILABLE")
+    gone = factories.make_own_offer(stock=0)
     assert add_to_cart(auth_client, own, 3).status_code == 409  # stock
     assert add_to_cart(auth_client, gone, 1).status_code == 400  # no disponible
     assert auth_client.post("/api/v1/cart/items/", {"offer_id": own.pk, "quantity": 0}, format="json").status_code == 400
@@ -53,11 +53,11 @@ def test_update_and_delete_item_only_for_owner(user, auth_client):
     assert auth_client.delete(f"/api/v1/cart/items/{item_id}/").data["items"] == []
 
 
-def test_quote_calculates_taxes_delivery_and_warns_about_external_items(auth_client, address):
-    own = factories.make_own_offer(price="10.00", stock=5)
-    ext = factories.make_external_offer(price="1.50")
-    add_to_cart(auth_client, own, 2)
-    add_to_cart(auth_client, ext, 2)
+def test_quote_calculates_taxes_and_delivery(auth_client, address):
+    a = factories.make_own_offer(price="10.00", stock=5)
+    b = factories.make_own_offer(price="1.50", stock=5)
+    add_to_cart(auth_client, a, 2)
+    add_to_cart(auth_client, b, 2)
     r = get_quote(auth_client, address)
     assert r.status_code == 201
     # test settings: IVA configurable 10 % y entrega fija 2.00
@@ -65,7 +65,6 @@ def test_quote_calculates_taxes_delivery_and_warns_about_external_items(auth_cli
     assert r.data["tax_total"] == "2.30"
     assert r.data["delivery_fee"] == "2.00"
     assert r.data["total"] == "27.30"
-    assert r.data["warnings"][0]["code"] == "external_availability_not_guaranteed"
 
 
 def test_quote_empty_cart_and_foreign_address(auth_client, address):
@@ -197,20 +196,3 @@ def test_customer_cancels_unpaid_order_and_stock_is_released(auth_client, addres
     # Cancelar de nuevo es idempotente
     assert auth_client.post(f"/api/v1/orders/{order_id}/cancel/", {}, format="json").status_code == 200
     assert Inventory.objects.get(offer=offer).reserved == 0
-
-
-def test_external_items_policy_confirmation_blocks_preparation(settings, auth_client, address):
-    from apps.orders.services import confirm_external_items
-
-    from .flows import create_payment, send_webhook
-
-    settings.EXTERNAL_ITEMS_POLICY = "CONFIRMATION"
-    add_to_cart(auth_client, factories.make_external_offer(price="2.00"), 1)
-    order = place_order(auth_client, get_quote(auth_client, address).data["id"]).data
-    assert order["external_confirmation"] == "PENDING"
-    attempt = create_payment(auth_client, order["id"]).data
-    send_webhook(attempt["reference"], amount=attempt["amount"])
-    assert Order.objects.get(pk=order["id"]).status == "PAID"  # espera confirmación del operador
-    staff = factories.make_user(is_staff=True)
-    confirm_external_items(order["id"], staff, True)
-    assert Order.objects.get(pk=order["id"]).status == "PREPARING"

@@ -39,8 +39,7 @@ class PricedLine:
     product_name: str
     product_sku: str
     product_brand: str
-    store_name: str
-    store_type: str
+    provider_name: str
     unit: str
     quantity: int
     unit_price: Decimal
@@ -57,7 +56,6 @@ class Pricing:
     delivery_fee: Decimal
     delivery_zone: str
     total: Decimal
-    has_external_items: bool
     fingerprint: str
 
 
@@ -86,8 +84,7 @@ def price_cart(cart: Cart, address: Address) -> Pricing:
                 product_name=product.name,
                 product_sku=product.internal_sku,
                 product_brand=product.brand,
-                store_name=offer.store.name,
-                store_type=offer.store.store_type,
+                provider_name=offer.store.name,
                 unit=product.unit,
                 quantity=line.item.quantity,
                 unit_price=offer.price,
@@ -105,7 +102,7 @@ def price_cart(cart: Cart, address: Address) -> Pricing:
             {
                 "address": address.pk,
                 "lines": [
-                    [p.offer_id, p.quantity, str(p.unit_price), str(p.tax_rate), line.offer.effective_availability]
+                    [p.offer_id, p.quantity, str(p.unit_price), str(p.tax_rate), line.offer.available_stock]
                     for p, line in zip(priced, cart_lines, strict=True)
                 ],
                 "fee": str(money(fee)),
@@ -121,7 +118,6 @@ def price_cart(cart: Cart, address: Address) -> Pricing:
         delivery_fee=money(fee),
         delivery_zone=zone,
         total=total,
-        has_external_items=any(p.store_type == "EXTERNAL" for p in priced),
         fingerprint=fingerprint,
     )
 
@@ -131,8 +127,7 @@ def _line_json(p: PricedLine) -> dict:
         "offer_id": p.offer_id,
         "product_id": p.product_id,
         "product_name": p.product_name,
-        "store": p.store_name,
-        "store_type": p.store_type,
+        "provider_name": p.provider_name,
         "unit": p.unit,
         "quantity": p.quantity,
         "unit_price": str(p.unit_price),
@@ -158,7 +153,6 @@ def create_quote(user, address_id: int) -> Quote:
         delivery_fee=pricing.delivery_fee,
         total=pricing.total,
         delivery_zone=pricing.delivery_zone,
-        has_external_items=pricing.has_external_items,
         expires_at=timezone.now() + timedelta(seconds=settings.QUOTE_TTL_SECONDS),
     )
 
@@ -238,12 +232,6 @@ def _persist_order(user, quote, pricing, cart, idempotency_key, request_hash) ->
         shipping_latitude=address.latitude,
         shipping_longitude=address.longitude,
         delivery_zone=pricing.delivery_zone,
-        has_external_items=pricing.has_external_items,
-        external_confirmation=(
-            Order.ExternalConfirmation.PENDING
-            if pricing.has_external_items and settings.EXTERNAL_ITEMS_POLICY == "CONFIRMATION"
-            else Order.ExternalConfirmation.NOT_REQUIRED
-        ),
         payment_expires_at=now + timedelta(minutes=settings.PAYMENT_WINDOW_MINUTES),
     )
     OrderItem.objects.bulk_create(
@@ -253,8 +241,7 @@ def _persist_order(user, quote, pricing, cart, idempotency_key, request_hash) ->
             product_name=p.product_name,
             product_sku=p.product_sku,
             product_brand=p.product_brand,
-            store_name=p.store_name,
-            store_type=p.store_type,
+            provider_name=p.provider_name,
             unit=p.unit,
             quantity=p.quantity,
             unit_price=p.unit_price,
@@ -264,9 +251,7 @@ def _persist_order(user, quote, pricing, cart, idempotency_key, request_hash) ->
         )
         for p in pricing.lines
     )
-    inventory_services.reserve_for_order(
-        order, [(p.offer_id, p.quantity) for p in pricing.lines if p.store_type == "OWN"], actor=user
-    )
+    inventory_services.reserve_for_order(order, [(p.offer_id, p.quantity) for p in pricing.lines], actor=user)
     OrderStatusHistory.objects.create(order=order, from_status="", to_status=O.PENDING_PAYMENT, actor=user)
     quote.consumed_at = now
     quote.save(update_fields=["consumed_at"])
@@ -328,8 +313,7 @@ def mark_order_paid(order_id, actor=None) -> Order:
     inventory_services.consume_reservation(order, actor)
     order = transition_order(order.pk, O.PAID, actor, "payment confirmed")
     delivery_services.create_for_order(order)
-    if order.external_confirmation != Order.ExternalConfirmation.PENDING:
-        order = transition_order(order.pk, O.PREPARING, actor, "auto: preparation started")
+    order = transition_order(order.pk, O.PREPARING, actor, "auto: preparation started")
     from .tasks import send_order_notification
 
     enqueue_on_commit(send_order_notification, str(order.pk), "paid")
@@ -380,7 +364,7 @@ def cancel_order(order_id, actor=None, reason="", *, by_customer=False) -> Order
 
 
 def expire_order(order_id) -> bool:
-    """Reconcilia con el proveedor y, si sigue sin pago, cancela y libera reservas."""
+    """Reconcilia con el proveedor de pago y, si sigue sin pago, cancela y libera reservas."""
     from apps.payments import services as payment_services
 
     payment_services.reconcile_order_payments(order_id)
@@ -405,24 +389,6 @@ def expire_unpaid_orders(batch: int = 200) -> int:
         except Exception:
             logger.exception("order expiry failed", extra={"order_id": str(order_id)})
     return count
-
-
-@transaction.atomic
-def confirm_external_items(order_id, actor, accepted: bool) -> Order:
-    order = Order.objects.select_for_update().get(pk=order_id)
-    if order.external_confirmation != Order.ExternalConfirmation.PENDING:
-        raise ConflictError("El pedido no tiene confirmación externa pendiente.", code="invalid_state")
-    if accepted:
-        order.external_confirmation = Order.ExternalConfirmation.CONFIRMED
-        order.save(update_fields=["external_confirmation", "updated_at"])
-        record_audit(actor, "order.external_confirmed", order)
-        if order.status == O.PAID:
-            order = transition_order(order.pk, O.PREPARING, actor, "external items confirmed")
-        return order
-    order.external_confirmation = Order.ExternalConfirmation.REJECTED
-    order.save(update_fields=["external_confirmation", "updated_at"])
-    record_audit(actor, "order.external_rejected", order)
-    return cancel_order(order.pk, actor, "external items rejected")
 
 
 @transaction.atomic

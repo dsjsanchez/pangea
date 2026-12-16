@@ -38,7 +38,7 @@ def load_lines(cart: Cart) -> list[CartLine]:
     """Líneas del carrito con precios y disponibilidad vigentes (nunca los enviados por el cliente)."""
     items = list(cart.items.all().order_by("id"))
     offers = (
-        Offer.objects.with_effective_availability()
+        Offer.objects.with_available_stock()
         .select_related("store", "product", "inventory")
         .in_bulk([i.offer_id for i in items])
     )
@@ -49,10 +49,10 @@ def load_lines(cart: Cart) -> list[CartLine]:
         if (
             offer.store.status != "ACTIVE"
             or offer.product.status != "ACTIVE"
-            or offer.effective_availability == "UNAVAILABLE"
+            or not offer.is_active
         ):
             line.issues.append("unavailable")
-        elif offer.store.is_own and item.quantity > offer.inventory.available:
+        elif item.quantity > offer.inventory.available:
             line.issues.append("insufficient_stock")
         lines.append(line)
     return lines
@@ -72,12 +72,11 @@ def _check_quantity(offer: Offer, quantity: int) -> None:
         raise DomainError(
             f"La cantidad debe estar entre 1 y {settings.CART_MAX_ITEM_QUANTITY}.", code="invalid_quantity"
         )
-    if offer.store.is_own:
-        inv = offer.inventory  # una oferta propia sin inventario no es "purchasable"
-        if quantity > inv.available:
-            raise ConflictError(
-                "Stock insuficiente.", code="insufficient_stock", details={"available": max(inv.available, 0)}
-            )
+    inv = offer.inventory  # una oferta sin inventario no es "purchasable"
+    if quantity > inv.available:
+        raise ConflictError(
+            "Stock insuficiente.", code="insufficient_stock", details={"available": max(inv.available, 0)}
+        )
 
 
 @transaction.atomic

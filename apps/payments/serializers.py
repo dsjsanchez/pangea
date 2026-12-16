@@ -14,6 +14,8 @@ class PaymentAttemptSerializer(serializers.ModelSerializer):
             "currency",
             "status",
             "checkout_url",
+            "instructions",
+            "receipt",
             "expires_at",
             "created_at",
             "updated_at",
@@ -22,6 +24,10 @@ class PaymentAttemptSerializer(serializers.ModelSerializer):
 
 class PaymentCreateSerializer(serializers.Serializer):
     provider = serializers.CharField(required=False, max_length=32)
+
+
+class ReceiptUploadSerializer(serializers.Serializer):
+    receipt = serializers.FileField()
 
 
 class WebhookResponseSerializer(serializers.Serializer):

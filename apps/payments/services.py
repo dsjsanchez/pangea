@@ -78,9 +78,25 @@ def create_payment(order_id, user, provider_name: str, idempotency_key: str = ""
             if attempt.status == A.CREATED:
                 attempt.status = A.PENDING
                 attempt.checkout_url = result.checkout_url
+                attempt.instructions = result.instructions
                 attempt.provider_payload = {**attempt.provider_payload, **sanitize_payload(result.raw)}
-                attempt.save(update_fields=["status", "checkout_url", "provider_payload", "updated_at"])
+                attempt.save(update_fields=["status", "checkout_url", "instructions", "provider_payload", "updated_at"])
     return attempt, created
+
+
+def upload_receipt(order_id, attempt_id, user, uploaded_file) -> PaymentAttempt:
+    """El cliente adjunta el comprobante de transferencia a su propio intento de pago, mientras siga pendiente."""
+    attempt = PaymentAttempt.objects.filter(pk=attempt_id, order_id=order_id, order__user=user).first()
+    if attempt is None:
+        raise NotFoundError()
+    if attempt.status not in PaymentAttempt.OPEN_STATUSES:
+        raise ConflictError("Este intento de pago ya no admite comprobante.", code="invalid_state")
+    if uploaded_file.size > settings.PAYMENT_RECEIPT_MAX_BYTES:
+        raise DomainError("El comprobante supera el tamaño máximo permitido.", code="file_too_large")
+    attempt.receipt = uploaded_file
+    attempt.save(update_fields=["receipt", "updated_at"])
+    record_audit(user, "payment.receipt_uploaded", attempt)
+    return attempt
 
 
 # --- Eventos / webhooks ---------------------------------------------------------
@@ -171,6 +187,28 @@ def _apply(order: Order, attempt: PaymentAttempt, event: ProviderEvent) -> str:
         attempt.save(update_fields=["status", "updated_at"])
         return "PROCESSED"
     return "IGNORED"
+
+
+# --- Confirmación manual de transferencias -----------------------------------------
+def confirm_transfer(attempt_id, actor, accepted: bool, note: str = "") -> PaymentAttempt:
+    """Un administrador confirma (o rechaza) una transferencia tras verificar el comprobante.
+    Reutiliza el mismo camino que un webhook: no duplica pagos ni pedidos."""
+    attempt = PaymentAttempt.objects.get(pk=attempt_id)
+    if attempt.provider != "transfer":
+        raise DomainError("Solo las transferencias se confirman manualmente.", code="invalid_provider")
+    if attempt.status not in PaymentAttempt.OPEN_STATUSES:
+        raise ConflictError("Este intento de pago ya fue resuelto.", code="invalid_state")
+    event = ProviderEvent(
+        event_id=f"manual:{attempt.pk}:{timezone.now().timestamp()}",
+        reference=attempt.reference,
+        status=EventStatus.SUCCEEDED if accepted else EventStatus.FAILED,
+        amount=attempt.amount,
+        currency=attempt.currency,
+        raw={"note": note[:200], "confirmed_by": actor.pk if actor else None},
+    )
+    process_event("transfer", event)
+    record_audit(actor, "payment.transfer_confirmed" if accepted else "payment.transfer_rejected", attempt, {"note": note[:200]})
+    return PaymentAttempt.objects.get(pk=attempt_id)
 
 
 # --- Reconciliación -----------------------------------------------------------------

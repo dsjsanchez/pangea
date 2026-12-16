@@ -22,7 +22,6 @@ OPERATOR = {
         "deliveryzone": ["view"],
     },
     "payments": {"paymentattempt": ["view"], "paymentevent": ["view"]},
-    "integrations": {"importrun": ["view"], "importsource": ["view"]},
     "accounts": {"user": ["view"], "address": ["view"]},
 }
 
@@ -40,11 +39,7 @@ ADMINISTRATOR = {
         "deliveryevent": ["view", "add"],
         "deliveryzone": ["view", "add", "change", "delete"],
     },
-    "payments": {"paymentattempt": ["view", "refund"], "paymentevent": ["view"]},
-    "integrations": {
-        "importrun": ["view", "add"],
-        "importsource": ["view", "add", "change"],
-    },
+    "payments": {"paymentattempt": ["view", "refund", "confirm"], "paymentevent": ["view"]},
     "accounts": {"user": ["view", "add", "change"], "address": ["view"]},
     "common": {"auditlog": ["view"]},
 }

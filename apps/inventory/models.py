@@ -4,7 +4,7 @@ from django.db.models import F, Q
 
 
 class Inventory(models.Model):
-    """Stock físico solo para ofertas de la tienda propia."""
+    """Stock físico de la oferta de un proveedor."""
 
     offer = models.OneToOneField("catalog.Offer", on_delete=models.CASCADE, related_name="inventory")
     stock_on_hand = models.PositiveIntegerField(default=0)

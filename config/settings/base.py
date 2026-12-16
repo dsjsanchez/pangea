@@ -33,7 +33,6 @@ INSTALLED_APPS = [
     "apps.orders",
     "apps.payments",
     "apps.delivery",
-    "apps.integrations",
 ]
 
 MIDDLEWARE = [
@@ -203,8 +202,6 @@ SPECTACULAR_SETTINGS = {
         "PaymentStatusEnum": "apps.payments.models.PaymentAttempt.Status",
         "DeliveryStatusEnum": "apps.delivery.models.Delivery.Status",
         "ProductStatusEnum": "apps.catalog.models.Product.Status",
-        "AvailabilityEnum": "apps.catalog.models.Offer.Availability",
-        "ExternalConfirmationEnum": "apps.orders.models.Order.ExternalConfirmation",
         "RefundStatusEnum": "apps.orders.models.Order.RefundStatus",
     },
 }
@@ -219,23 +216,28 @@ PAYMENT_WINDOW_MINUTES = env.int("PAYMENT_WINDOW_MINUTES", default=30)
 CART_MAX_ITEM_QUANTITY = env.int("CART_MAX_ITEM_QUANTITY", default=99)
 # Segundos que se cachea el COUNT del listado de productos (0 = desactivado).
 CATALOG_COUNT_CACHE_SECONDS = env.int("CATALOG_COUNT_CACHE_SECONDS", default=60)
-# NOTICE: acepta con aviso; CONFIRMATION: un operador confirma ítems externos antes de preparar.
-EXTERNAL_ITEMS_POLICY = env("EXTERNAL_ITEMS_POLICY", default="NOTICE")
 
-PAYMENT_DEFAULT_PROVIDER = env("PAYMENT_DEFAULT_PROVIDER", default="fake")
+# Único medio de pago: transferencia bancaria, confirmada manualmente por un administrador.
+# 'fake' sigue disponible para desarrollo/pruebas automatizadas, nunca para producción real.
+PAYMENT_DEFAULT_PROVIDER = env("PAYMENT_DEFAULT_PROVIDER", default="transfer")
 PAYMENT_FAKE_ENABLED = env.bool("PAYMENT_FAKE_ENABLED", default=False)
 PAYMENT_FAKE_WEBHOOK_SECRET = env("PAYMENT_FAKE_WEBHOOK_SECRET", default="")
 PAYMENT_FAKE_CHECKOUT_URL = env("PAYMENT_FAKE_CHECKOUT_URL", default="http://localhost:8000/fake-checkout")
 PAYMENT_RECONCILE_AFTER_MINUTES = env.int("PAYMENT_RECONCILE_AFTER_MINUTES", default=5)
+PAYMENT_RECEIPT_MAX_BYTES = env.int("PAYMENT_RECEIPT_MAX_BYTES", default=5 * 1024 * 1024)
 
-IMPORT_BATCH_SIZE = env.int("IMPORT_BATCH_SIZE", default=500)
-IMPORT_LOCK_TTL_SECONDS = env.int("IMPORT_LOCK_TTL_SECONDS", default=900)
-IMPORT_MAX_ATTEMPTS_PER_DAY = env.int("IMPORT_MAX_ATTEMPTS_PER_DAY", default=3)
+# Datos de la cuenta para que el cliente haga la transferencia (sin tasas/comisiones asumidas).
+BANK_TRANSFER_HOLDER = env("BANK_TRANSFER_HOLDER", default="Pangea S.A.S.")
+BANK_TRANSFER_BANK = env("BANK_TRANSFER_BANK", default="Banco Pichincha")
+BANK_TRANSFER_ACCOUNT_TYPE = env("BANK_TRANSFER_ACCOUNT_TYPE", default="Cuenta de ahorros")
+BANK_TRANSFER_ACCOUNT_NUMBER = env("BANK_TRANSFER_ACCOUNT_NUMBER", default="0000000000")
+BANK_TRANSFER_ID_TYPE = env("BANK_TRANSFER_ID_TYPE", default="RUC")
+BANK_TRANSFER_ID_NUMBER = env("BANK_TRANSFER_ID_NUMBER", default="0000000000001")
+
 BUSINESS_TIME_ZONE = "America/Guayaquil"
 
 # Retención (días) aplicada por la tarea purge_expired_records.
 RETENTION_AUDIT_LOG_DAYS = env.int("RETENTION_AUDIT_LOG_DAYS", default=365)
-RETENTION_IMPORT_RUN_DAYS = env.int("RETENTION_IMPORT_RUN_DAYS", default=90)
 RETENTION_PAYMENT_EVENT_DAYS = env.int("RETENTION_PAYMENT_EVENT_DAYS", default=365)
 RETENTION_QUOTE_DAYS = env.int("RETENTION_QUOTE_DAYS", default=7)
 
@@ -251,7 +253,6 @@ CELERY_BROKER_TRANSPORT_OPTIONS = {"visibility_timeout": 3600}
 CELERY_BEAT_SCHEDULE = {
     "expire-unpaid-orders": {"task": "orders.expire_unpaid_orders", "schedule": 60.0},
     "reconcile-pending-payments": {"task": "payments.reconcile_pending_payments", "schedule": 300.0},
-    "dispatch-due-imports": {"task": "integrations.dispatch_due_imports", "schedule": 300.0},
     "purge-expired-records": {
         "task": "common.purge_expired_records",
         "schedule": crontab(hour=4, minute=30),

@@ -8,7 +8,7 @@ class InvalidWebhook(Exception):
 
 
 class ProviderUnavailable(Exception):
-    """Proveedor no configurado o deshabilitado."""
+    """Proveedor no configurado, deshabilitado o que no admite esta operación."""
 
 
 class RefundNotSupported(Exception):
@@ -24,7 +24,8 @@ class EventStatus:
 @dataclass
 class ProviderPayment:
     external_id: str
-    checkout_url: str
+    checkout_url: str = ""
+    instructions: str = ""
     status: str = EventStatus.PENDING
     raw: dict = field(default_factory=dict)
 
@@ -57,11 +58,12 @@ class PaymentProvider(ABC):
 
     @abstractmethod
     def verify_event(self, headers, body: bytes) -> ProviderEvent:
-        """Valida autenticidad y devuelve el evento normalizado; lanza InvalidWebhook si no es auténtico."""
+        """Valida autenticidad y devuelve el evento normalizado; lanza InvalidWebhook si no es auténtico,
+        o ProviderUnavailable si el proveedor no recibe webhooks (p. ej. transferencia bancaria)."""
 
     @abstractmethod
     def get_status(self, attempt) -> ProviderStatus:
-        """Consulta al proveedor (reconciliación)."""
+        """Consulta al proveedor (reconciliación). Puede devolver siempre PENDING si no hay nada que consultar."""
 
     def refund(self, attempt, amount: Decimal) -> dict:
         raise RefundNotSupported(f"{self.name} no soporta devoluciones")

@@ -1,5 +1,13 @@
 # Rendimiento — mediciones reales
 
+> **Nota (2026-12-16)**: estas mediciones son **anteriores al pivote** a un modelo de 3 roles (proveedor /
+> administrador / cliente) descrito en [DECISIONS.md](../DECISIONS.md). Se hicieron sobre el modelo anterior
+> (tienda propia + "supermercados externos" importados), que ya no existe: los parámetros `store=` y `availability=`
+> del listado de productos se removieron, y `min_price` ahora es `price` (un único precio curado por producto).
+> La optimización de fondo (semi-join / agregación en vez de subconsulta correlacionada, `ANALYZE` tras cargas
+> masivas, caché del `COUNT`) sigue vigente porque el listado público sigue siendo un join simple contra
+> `selected_offer`. No se repitió la medición con el modelo nuevo.
+
 Todo lo de este documento se midió en una sola máquina de desarrollo; **no** es una garantía para producción.
 
 ## Entorno

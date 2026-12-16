@@ -531,6 +531,50 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ApiError'
+  /api/v1/auth/register-supplier/:
+    post:
+      operationId: auth_register_supplier_create
+      tags:
+      - auth
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterSupplierRequest'
+        required: true
+      security:
+      - {}
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RegisterSupplierResponse'
+          description: ''
+        '429':
+          description: Límite de solicitudes excedido
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '400':
+          description: Validación fallida
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '401':
+          description: No autenticado o credenciales inválidas
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '403':
+          description: Sin permiso
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
   /api/v1/cart/:
     get:
       operationId: cart_retrieve
@@ -1233,6 +1277,78 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ApiError'
+  /api/v1/orders/{order_id}/payments/{payment_id}/receipt/:
+    post:
+      operationId: orders_payments_receipt_create
+      parameters:
+      - in: path
+        name: order_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: path
+        name: payment_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - payments
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/ReceiptUploadRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/ReceiptUploadRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentAttempt'
+          description: ''
+        '429':
+          description: Límite de solicitudes excedido
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '400':
+          description: Validación fallida
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '401':
+          description: No autenticado o credenciales inválidas
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '403':
+          description: Sin permiso
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '404':
+          description: Recurso inexistente o no accesible para el usuario
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '409':
+          description: 'Conflicto: stock, cotización vencida/cambiada, estado o idempotencia'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
   /api/v1/orders/{id}/:
     get:
       operationId: orders_retrieve
@@ -1351,20 +1467,9 @@ paths:
   /api/v1/products/:
     get:
       operationId: products_list
+      description: Solo se listan productos con una oferta elegida por el administrador
+        (selected_offer).
       parameters:
-      - in: query
-        name: availability
-        schema:
-          enum:
-          - AVAILABLE
-          - UNAVAILABLE
-          - UNKNOWN
-          type: string
-          minLength: 1
-        description: |-
-          * `AVAILABLE` - Disponible
-          * `UNAVAILABLE` - No disponible
-          * `UNKNOWN` - Desconocida
       - in: query
         name: category
         schema:
@@ -1372,6 +1477,10 @@ paths:
           minLength: 1
           maxLength: 160
         description: ID o slug
+      - in: query
+        name: in_stock
+        schema:
+          type: boolean
       - in: query
         name: max_price
         schema:
@@ -1419,13 +1528,6 @@ paths:
           type: string
           minLength: 1
           maxLength: 100
-      - in: query
-        name: store
-        schema:
-          type: string
-          minLength: 1
-          maxLength: 120
-        description: ID o slug
       tags:
       - catalog
       security:
@@ -1458,6 +1560,8 @@ paths:
   /api/v1/products/{id}/:
     get:
       operationId: products_retrieve
+      description: Solo se listan productos con una oferta elegida por el administrador
+        (selected_offer).
       parameters:
       - in: path
         name: id
@@ -1475,69 +1579,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ProductDetail'
-          description: ''
-        '429':
-          description: Límite de solicitudes excedido
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ApiError'
-        '400':
-          description: Validación fallida
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ApiError'
-        '401':
-          description: No autenticado o credenciales inválidas
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ApiError'
-        '403':
-          description: Sin permiso
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ApiError'
-        '404':
-          description: Recurso inexistente o no accesible para el usuario
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ApiError'
-  /api/v1/products/{id}/offers/:
-    get:
-      operationId: products_offers_list
-      parameters:
-      - in: path
-        name: id
-        schema:
-          type: integer
-        description: Un valor de entero único que identifique este product.
-        required: true
-      - name: page
-        required: false
-        in: query
-        description: Un número de página dentro del conjunto de resultados paginado.
-        schema:
-          type: integer
-      - name: page_size
-        required: false
-        in: query
-        description: Número de resultados a devolver por página.
-        schema:
-          type: integer
-      tags:
-      - catalog
-      security:
-      - {}
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/PaginatedOfferList'
           description: ''
         '429':
           description: Límite de solicitudes excedido
@@ -1665,11 +1706,341 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ApiError'
+  /api/v1/supplier/me/:
+    get:
+      operationId: supplier_me_retrieve
+      tags:
+      - supplier
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SupplierStore'
+          description: ''
+        '429':
+          description: Límite de solicitudes excedido
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '401':
+          description: No autenticado o credenciales inválidas
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '403':
+          description: Sin permiso
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+  /api/v1/supplier/products/:
+    get:
+      operationId: supplier_products_list
+      parameters:
+      - name: page
+        required: false
+        in: query
+        description: Un número de página dentro del conjunto de resultados paginado.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Número de resultados a devolver por página.
+        schema:
+          type: integer
+      tags:
+      - supplier
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedSupplierOfferList'
+          description: ''
+        '429':
+          description: Límite de solicitudes excedido
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '401':
+          description: No autenticado o credenciales inválidas
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '403':
+          description: Sin permiso
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+    post:
+      operationId: supplier_products_create
+      tags:
+      - supplier
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SupplierOfferCreateRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SupplierOffer'
+          description: ''
+        '429':
+          description: Límite de solicitudes excedido
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '400':
+          description: Validación fallida
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '401':
+          description: No autenticado o credenciales inválidas
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '403':
+          description: Sin permiso
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+  /api/v1/supplier/products/{id}/:
+    get:
+      operationId: supplier_products_retrieve
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: Un valor de entero único que identifique este offer.
+        required: true
+      tags:
+      - supplier
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SupplierOffer'
+          description: ''
+        '429':
+          description: Límite de solicitudes excedido
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '400':
+          description: Validación fallida
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '401':
+          description: No autenticado o credenciales inválidas
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '403':
+          description: Sin permiso
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '404':
+          description: Recurso inexistente o no accesible para el usuario
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+    put:
+      operationId: supplier_products_update
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: Un valor de entero único que identifique este offer.
+        required: true
+      tags:
+      - supplier
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SupplierOfferRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SupplierOffer'
+          description: ''
+        '429':
+          description: Límite de solicitudes excedido
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '400':
+          description: Validación fallida
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '401':
+          description: No autenticado o credenciales inválidas
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '403':
+          description: Sin permiso
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '404':
+          description: Recurso inexistente o no accesible para el usuario
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+    patch:
+      operationId: supplier_products_partial_update
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: Un valor de entero único que identifique este offer.
+        required: true
+      tags:
+      - supplier
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedSupplierOfferUpdateRequest'
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SupplierOffer'
+          description: ''
+        '429':
+          description: Límite de solicitudes excedido
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '400':
+          description: Validación fallida
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '401':
+          description: No autenticado o credenciales inválidas
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '403':
+          description: Sin permiso
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '404':
+          description: Recurso inexistente o no accesible para el usuario
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+  /api/v1/supplier/products/import-csv/:
+    post:
+      operationId: supplier_products_import_csv_create
+      tags:
+      - supplier
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/CsvImportRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/CsvImportRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CsvImport'
+          description: ''
+        '429':
+          description: Límite de solicitudes excedido
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '400':
+          description: Validación fallida
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '401':
+          description: No autenticado o credenciales inválidas
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '403':
+          description: Sin permiso
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
   /api/v1/webhooks/payments/{provider}/:
     post:
       operationId: webhooks_payments_create
-      description: 'Sin JWT: la autenticidad se verifica con la firma del proveedor
-        sobre el cuerpo crudo.'
+      description: |-
+        Sin JWT: la autenticidad se verifica con la firma del proveedor sobre el cuerpo crudo.
+        El proveedor 'transfer' no usa este endpoint (confirmación manual por un administrador).
       parameters:
       - in: path
         name: provider
@@ -1837,14 +2208,14 @@ components:
           type: string
           format: decimal
           pattern: ^-?\d{0,12}(?:\.\d{0,2})?$
-        availability:
-          type: string
+        available_stock:
+          type: integer
         issues:
           type: array
           items:
             type: string
       required:
-      - availability
+      - available_stock
       - id
       - issues
       - line_total
@@ -1905,6 +2276,22 @@ components:
       - id
       - name
       - slug
+    CsvImport:
+      type: object
+      properties:
+        file:
+          type: string
+          format: uri
+      required:
+      - file
+    CsvImportRequest:
+      type: object
+      properties:
+        file:
+          type: string
+          format: binary
+      required:
+      - file
     Delivery:
       type: object
       description: 'Vista del cliente: sin datos del repartidor ni notas internas
@@ -1953,18 +2340,6 @@ components:
         * `DELIVERED` - Entregada
         * `FAILED` - Fallida
         * `CANCELLED` - Cancelada
-    ExternalConfirmationEnum:
-      enum:
-      - NOT_REQUIRED
-      - PENDING
-      - CONFIRMED
-      - REJECTED
-      type: string
-      description: |-
-        * `NOT_REQUIRED` - No requerida
-        * `PENDING` - Pendiente
-        * `CONFIRMED` - Confirmada
-        * `REJECTED` - Rechazada
     LogoutRequest:
       type: object
       properties:
@@ -1973,54 +2348,6 @@ components:
           minLength: 1
       required:
       - refresh
-    Offer:
-      type: object
-      properties:
-        id:
-          type: integer
-          readOnly: true
-        product_id:
-          type: integer
-          readOnly: true
-        store:
-          allOf:
-          - $ref: '#/components/schemas/Store'
-          readOnly: true
-        external_id:
-          type: string
-          maxLength: 100
-        price:
-          type: string
-          format: decimal
-          pattern: ^-?\d{0,10}(?:\.\d{0,2})?$
-        availability:
-          type: string
-          readOnly: true
-        availability_guaranteed:
-          type: boolean
-          readOnly: true
-        source_url:
-          oneOf:
-          - type: string
-            format: uri
-            maxLength: 500
-          - type: string
-            maxLength: 0
-        last_seen_at:
-          type: string
-          format: date-time
-          nullable: true
-        updated_at:
-          type: string
-          format: date-time
-      required:
-      - availability
-      - availability_guaranteed
-      - external_id
-      - id
-      - price
-      - product_id
-      - store
     Order:
       type: object
       properties:
@@ -2058,18 +2385,8 @@ components:
           items:
             $ref: '#/components/schemas/OrderItem'
           readOnly: true
-        has_external_items:
-          type: boolean
-        external_confirmation:
-          $ref: '#/components/schemas/ExternalConfirmationEnum'
         refund_status:
           $ref: '#/components/schemas/RefundStatusEnum'
-        warnings:
-          type: array
-          items:
-            type: object
-            additionalProperties: {}
-          readOnly: true
         payment_expires_at:
           type: string
           format: date-time
@@ -2100,7 +2417,6 @@ components:
       - tax_total
       - total
       - updated_at
-      - warnings
     OrderCreateRequest:
       type: object
       properties:
@@ -2146,18 +2462,8 @@ components:
           items:
             $ref: '#/components/schemas/OrderItem'
           readOnly: true
-        has_external_items:
-          type: boolean
-        external_confirmation:
-          $ref: '#/components/schemas/ExternalConfirmationEnum'
         refund_status:
           $ref: '#/components/schemas/RefundStatusEnum'
-        warnings:
-          type: array
-          items:
-            type: object
-            additionalProperties: {}
-          readOnly: true
         payment_expires_at:
           type: string
           format: date-time
@@ -2194,7 +2500,6 @@ components:
       - tax_total
       - total
       - updated_at
-      - warnings
     OrderHistory:
       type: object
       properties:
@@ -2232,12 +2537,10 @@ components:
         product_brand:
           type: string
           maxLength: 120
-        store_name:
+        provider_name:
           type: string
+          description: Nombre del proveedor que surtió esta línea.
           maxLength: 120
-        store_type:
-          type: string
-          maxLength: 10
         unit:
           type: string
           maxLength: 32
@@ -2266,9 +2569,8 @@ components:
       - line_total
       - product_name
       - product_sku
+      - provider_name
       - quantity
-      - store_name
-      - store_type
       - tax_amount
       - unit_price
     OrderStatusEnum:
@@ -2335,29 +2637,6 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Category'
-    PaginatedOfferList:
-      type: object
-      required:
-      - count
-      - results
-      properties:
-        count:
-          type: integer
-          example: 123
-        next:
-          type: string
-          nullable: true
-          format: uri
-          example: http://api.example.org/accounts/?page=4
-        previous:
-          type: string
-          nullable: true
-          format: uri
-          example: http://api.example.org/accounts/?page=2
-        results:
-          type: array
-          items:
-            $ref: '#/components/schemas/Offer'
     PaginatedOrderList:
       type: object
       required:
@@ -2427,6 +2706,29 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Store'
+    PaginatedSupplierOfferList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/SupplierOffer'
     PasswordResetConfirmRequest:
       type: object
       properties:
@@ -2484,6 +2786,20 @@ components:
           type: integer
           maximum: 10000
           minimum: 1
+    PatchedSupplierOfferUpdateRequest:
+      type: object
+      description: El proveedor solo puede tocar precio, stock y si su oferta está
+        activa (no el nombre del producto).
+      properties:
+        price:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,10}(?:\.\d{0,2})?$
+        stock:
+          type: integer
+          minimum: 0
+        is_active:
+          type: boolean
     PatchedUserRequest:
       type: object
       properties:
@@ -2525,6 +2841,15 @@ components:
             maxLength: 500
           - type: string
             maxLength: 0
+        instructions:
+          type: string
+          description: Instrucciones mostradas al cliente (p. ej. datos bancarios).
+        receipt:
+          type: string
+          format: uri
+          nullable: true
+          description: Comprobante de transferencia subido por el cliente.
+          pattern: (?:pdf|jpg|jpeg|png)$
         expires_at:
           type: string
           format: date-time
@@ -2569,6 +2894,8 @@ components:
         * `REFUNDED` - Devuelto
     ProductDetail:
       type: object
+      description: 'Catálogo público: un único precio/proveedor por producto (el que
+        eligió el administrador).'
       properties:
         id:
           type: integer
@@ -2579,9 +2906,6 @@ components:
         brand:
           type: string
           maxLength: 120
-        internal_sku:
-          type: string
-          maxLength: 64
         barcode:
           type: string
           maxLength: 32
@@ -2593,35 +2917,38 @@ components:
           type: string
           format: uri
           nullable: true
-        status:
-          $ref: '#/components/schemas/ProductStatusEnum'
         category:
           allOf:
           - $ref: '#/components/schemas/CategoryRef'
           readOnly: true
-        is_provisional:
-          type: boolean
-          description: Creado por importación sin correspondencia revisada.
-        min_price:
+        offer_id:
+          type: integer
+          readOnly: true
+        price:
           type: string
           format: decimal
           pattern: ^-?\d{0,10}(?:\.\d{0,2})?$
+          readOnly: true
+        provider_name:
+          type: string
+          readOnly: true
+        available:
+          type: boolean
           readOnly: true
         description:
           type: string
-        offers:
-          type: array
-          items: {}
-          readOnly: true
       required:
+      - available
       - category
       - id
-      - internal_sku
-      - min_price
       - name
-      - offers
+      - offer_id
+      - price
+      - provider_name
     ProductList:
       type: object
+      description: 'Catálogo público: un único precio/proveedor por producto (el que
+        eligió el administrador).'
       properties:
         id:
           type: integer
@@ -2632,9 +2959,6 @@ components:
         brand:
           type: string
           maxLength: 120
-        internal_sku:
-          type: string
-          maxLength: 64
         barcode:
           type: string
           maxLength: 32
@@ -2646,36 +2970,32 @@ components:
           type: string
           format: uri
           nullable: true
-        status:
-          $ref: '#/components/schemas/ProductStatusEnum'
         category:
           allOf:
           - $ref: '#/components/schemas/CategoryRef'
           readOnly: true
-        is_provisional:
-          type: boolean
-          description: Creado por importación sin correspondencia revisada.
-        min_price:
+        offer_id:
+          type: integer
+          readOnly: true
+        price:
           type: string
           format: decimal
           pattern: ^-?\d{0,10}(?:\.\d{0,2})?$
           readOnly: true
+        provider_name:
+          type: string
+          readOnly: true
+        available:
+          type: boolean
+          readOnly: true
       required:
+      - available
       - category
       - id
-      - internal_sku
-      - min_price
       - name
-    ProductStatusEnum:
-      enum:
-      - ACTIVE
-      - INACTIVE
-      - ARCHIVED
-      type: string
-      description: |-
-        * `ACTIVE` - Activo
-        * `INACTIVE` - Inactivo
-        * `ARCHIVED` - Archivado
+      - offer_id
+      - price
+      - provider_name
     Quote:
       type: object
       properties:
@@ -2714,14 +3034,6 @@ components:
         delivery_zone:
           type: string
           maxLength: 120
-        has_external_items:
-          type: boolean
-        warnings:
-          type: array
-          items:
-            type: object
-            additionalProperties: {}
-          readOnly: true
         expires_at:
           type: string
           format: date-time
@@ -2734,7 +3046,6 @@ components:
       - subtotal
       - tax_total
       - total
-      - warnings
     QuoteRequestRequest:
       type: object
       properties:
@@ -2743,6 +3054,14 @@ components:
           minimum: 1
       required:
       - address_id
+    ReceiptUploadRequest:
+      type: object
+      properties:
+        receipt:
+          type: string
+          format: binary
+      required:
+      - receipt
     RefundStatusEnum:
       enum:
       - NONE
@@ -2790,6 +3109,53 @@ components:
       - access
       - refresh
       - user
+    RegisterSupplierRequest:
+      type: object
+      properties:
+        email:
+          type: string
+          format: email
+          minLength: 1
+          maxLength: 254
+        password:
+          type: string
+          writeOnly: true
+          minLength: 1
+        first_name:
+          type: string
+          maxLength: 100
+        last_name:
+          type: string
+          maxLength: 100
+        phone:
+          type: string
+          maxLength: 32
+        store_name:
+          type: string
+          minLength: 1
+          maxLength: 120
+      required:
+      - email
+      - password
+      - store_name
+    RegisterSupplierResponse:
+      type: object
+      properties:
+        user:
+          $ref: '#/components/schemas/User'
+        store:
+          type: object
+          additionalProperties: {}
+          readOnly: true
+        refresh:
+          type: string
+        access:
+          type: string
+      required:
+      - access
+      - refresh
+      - store
+      - user
     Store:
       type: object
       properties:
@@ -2803,20 +3169,168 @@ components:
           type: string
           maxLength: 120
           pattern: ^[-a-zA-Z0-9_]+$
-        store_type:
-          $ref: '#/components/schemas/StoreTypeEnum'
       required:
       - id
       - name
       - slug
-    StoreTypeEnum:
+    SupplierOffer:
+      type: object
+      description: Una fila = un producto propio del proveedor con su precio y su
+        stock.
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        product_id:
+          type: integer
+          readOnly: true
+        name:
+          type: string
+          readOnly: true
+        brand:
+          type: string
+          readOnly: true
+        unit:
+          type: string
+          readOnly: true
+        barcode:
+          type: string
+          readOnly: true
+        category:
+          type: string
+          readOnly: true
+        supplier_sku:
+          type: string
+          description: Código interno del proveedor (informativo).
+          maxLength: 100
+        price:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,10}(?:\.\d{0,2})?$
+        stock:
+          type: integer
+          readOnly: true
+        is_active:
+          type: boolean
+          description: El proveedor puede pausar su oferta sin borrarla.
+        is_provisional:
+          type: boolean
+          readOnly: true
+        is_selected:
+          type: boolean
+          readOnly: true
+          description: Si el administrador eligió esta oferta para el cliente.
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - barcode
+      - brand
+      - category
+      - id
+      - is_provisional
+      - is_selected
+      - name
+      - price
+      - product_id
+      - stock
+      - unit
+      - updated_at
+    SupplierOfferCreateRequest:
+      type: object
+      description: Crea el producto (provisional) + la oferta + el stock inicial,
+        todo bajo la tienda del proveedor.
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 255
+        brand:
+          type: string
+          maxLength: 120
+        unit:
+          type: string
+          maxLength: 32
+        barcode:
+          type: string
+          maxLength: 32
+        description:
+          type: string
+        category_slug:
+          nullable: true
+          oneOf:
+          - type: string
+            pattern: ^[-a-zA-Z0-9_]+$
+          - type: string
+            maxLength: 0
+        supplier_sku:
+          type: string
+          maxLength: 100
+        price:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,10}(?:\.\d{0,2})?$
+        stock:
+          type: integer
+          minimum: 0
+          default: 0
+      required:
+      - name
+      - price
+    SupplierOfferRequest:
+      type: object
+      description: Una fila = un producto propio del proveedor con su precio y su
+        stock.
+      properties:
+        supplier_sku:
+          type: string
+          description: Código interno del proveedor (informativo).
+          maxLength: 100
+        price:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,10}(?:\.\d{0,2})?$
+        is_active:
+          type: boolean
+          description: El proveedor puede pausar su oferta sin borrarla.
+      required:
+      - price
+    SupplierStore:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        name:
+          type: string
+          readOnly: true
+        slug:
+          type: string
+          readOnly: true
+          pattern: ^[-a-zA-Z0-9_]+$
+        status:
+          allOf:
+          - $ref: '#/components/schemas/SupplierStoreStatusEnum'
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - created_at
+      - id
+      - name
+      - slug
+      - status
+    SupplierStoreStatusEnum:
       enum:
-      - OWN
-      - EXTERNAL
+      - ACTIVE
+      - INACTIVE
       type: string
       description: |-
-        * `OWN` - Propio
-        * `EXTERNAL` - Externo
+        * `ACTIVE` - Activo
+        * `INACTIVE` - Inactivo
     TokenObtainPair:
       type: object
       properties:

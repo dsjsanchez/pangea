@@ -26,8 +26,7 @@ dev = ["pytest>=8", "pytest-django>=4.8", "pytest-cov>=5", "ruff>=0.5"]
 DJANGO_SETTINGS_MODULE = "config.settings.test"
 python_files = ["test_*.py"]
 testpaths = ["tests"]
-addopts = "-ra --strict-markers -m 'not slow'"
-markers = ["slow: pruebas lentas (volumen alto)"]
+addopts = "-ra --strict-markers"
 filterwarnings = ["ignore:No directory at:UserWarning", "ignore::django.utils.deprecation.RemovedInDjango60Warning"]
 
 [tool.ruff]

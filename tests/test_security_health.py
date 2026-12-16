@@ -44,13 +44,17 @@ def test_openapi_schema_documents_endpoints_and_errors(client):
     schema = r.json()
     paths = schema["paths"]
     for expected in [
-        "/api/v1/auth/register/", "/api/v1/auth/login/", "/api/v1/auth/refresh/", "/api/v1/auth/logout/",
+        "/api/v1/auth/register/", "/api/v1/auth/register-supplier/", "/api/v1/auth/login/",
+        "/api/v1/auth/refresh/", "/api/v1/auth/logout/",
         "/api/v1/auth/password-reset/", "/api/v1/auth/password-reset/confirm/", "/api/v1/me/",
         "/api/v1/addresses/", "/api/v1/categories/", "/api/v1/stores/", "/api/v1/products/",
-        "/api/v1/products/{id}/", "/api/v1/products/{id}/offers/", "/api/v1/cart/", "/api/v1/cart/items/",
+        "/api/v1/products/{id}/", "/api/v1/cart/", "/api/v1/cart/items/",
         "/api/v1/cart/items/{id}/", "/api/v1/checkout/quote/", "/api/v1/orders/", "/api/v1/orders/{id}/",
         "/api/v1/orders/{id}/cancel/", "/api/v1/orders/{order_id}/payments/",
+        "/api/v1/orders/{order_id}/payments/{payment_id}/receipt/",
         "/api/v1/webhooks/payments/{provider}/", "/api/v1/orders/{order_id}/delivery/",
+        "/api/v1/supplier/me/", "/api/v1/supplier/products/", "/api/v1/supplier/products/{id}/",
+        "/api/v1/supplier/products/import-csv/",
     ]:
         assert expected in paths, expected
     assert Client().get("/api/docs/").status_code == 200

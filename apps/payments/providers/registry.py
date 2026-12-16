@@ -1,10 +1,10 @@
 from .base import PaymentProvider, ProviderUnavailable
-from .datafast import DatafastProvider
 from .fake import FakePaymentProvider
+from .transfer import TransferPaymentProvider
 
 _PROVIDERS: dict[str, type[PaymentProvider]] = {
     "fake": FakePaymentProvider,
-    "datafast": DatafastProvider,
+    "transfer": TransferPaymentProvider,
 }
 
 

@@ -2,11 +2,6 @@ from rest_framework import serializers
 
 from .models import Order, OrderItem, OrderStatusHistory, Quote
 
-EXTERNAL_WARNING = {
-    "code": "external_availability_not_guaranteed",
-    "message": "Los productos de supermercados externos pueden no estar disponibles al momento de prepararse.",
-}
-
 
 class QuoteRequestSerializer(serializers.Serializer):
     address_id = serializers.IntegerField(min_value=1)
@@ -14,7 +9,6 @@ class QuoteRequestSerializer(serializers.Serializer):
 
 class QuoteSerializer(serializers.ModelSerializer):
     address_id = serializers.IntegerField(read_only=True)
-    warnings = serializers.SerializerMethodField()
     lines = serializers.ListField(child=serializers.DictField(), read_only=True)
 
     class Meta:
@@ -29,13 +23,8 @@ class QuoteSerializer(serializers.ModelSerializer):
             "delivery_fee",
             "total",
             "delivery_zone",
-            "has_external_items",
-            "warnings",
             "expires_at",
         ]
-
-    def get_warnings(self, obj) -> list[dict]:
-        return [EXTERNAL_WARNING] if obj.has_external_items else []
 
 
 class OrderCreateSerializer(serializers.Serializer):
@@ -51,8 +40,7 @@ class OrderItemSerializer(serializers.ModelSerializer):
             "product_name",
             "product_sku",
             "product_brand",
-            "store_name",
-            "store_type",
+            "provider_name",
             "unit",
             "quantity",
             "unit_price",
@@ -71,7 +59,6 @@ class OrderHistorySerializer(serializers.ModelSerializer):
 class OrderSerializer(serializers.ModelSerializer):
     items = OrderItemSerializer(many=True, read_only=True)
     shipping = serializers.SerializerMethodField()
-    warnings = serializers.SerializerMethodField()
 
     class Meta:
         model = Order
@@ -85,10 +72,7 @@ class OrderSerializer(serializers.ModelSerializer):
             "total",
             "shipping",
             "items",
-            "has_external_items",
-            "external_confirmation",
             "refund_status",
-            "warnings",
             "payment_expires_at",
             "paid_at",
             "cancelled_at",
@@ -105,9 +89,6 @@ class OrderSerializer(serializers.ModelSerializer):
             "longitude": obj.shipping_longitude,
             "zone": obj.delivery_zone,
         }
-
-    def get_warnings(self, obj) -> list[dict]:
-        return [EXTERNAL_WARNING] if obj.has_external_items else []
 
 
 class OrderDetailSerializer(OrderSerializer):

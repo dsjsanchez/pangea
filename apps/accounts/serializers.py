@@ -42,6 +42,29 @@ class RegisterResponseSerializer(serializers.Serializer):
     access = serializers.CharField()
 
 
+class RegisterSupplierSerializer(RegisterSerializer):
+    store_name = serializers.CharField(max_length=120)
+
+    def validate_store_name(self, value):
+        from apps.catalog.models import Store
+
+        if Store.objects.filter(name__iexact=value).exists():
+            raise serializers.ValidationError("Ya existe una tienda con ese nombre.")
+        return value
+
+
+class RegisterSupplierResponseSerializer(serializers.Serializer):
+    user = UserSerializer()
+    store = serializers.SerializerMethodField()
+    refresh = serializers.CharField()
+    access = serializers.CharField()
+
+    def get_store(self, obj) -> dict:
+        from apps.catalog.serializers import StoreSerializer
+
+        return StoreSerializer(obj["store"]).data
+
+
 class LogoutSerializer(serializers.Serializer):
     refresh = serializers.CharField()
 

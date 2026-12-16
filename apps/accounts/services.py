@@ -32,6 +32,18 @@ def register_user(*, email, password, first_name="", last_name="", phone=""):
     return user
 
 
+@transaction.atomic
+def register_supplier(*, email, password, store_name, first_name="", last_name="", phone=""):
+    from django.utils.text import slugify
+
+    from apps.catalog.models import Store
+
+    user = register_user(email=email, password=password, first_name=first_name, last_name=last_name, phone=phone)
+    store = Store.objects.create(owner=user, name=store_name, slug=slugify(store_name)[:120])
+    record_audit(user, "supplier.registered", store)
+    return user, store
+
+
 def request_password_reset(email: str) -> None:
     """No revela si el email existe. El enlace se compone con PASSWORD_RESET_URL_TEMPLATE."""
     user = User.objects.filter(email__iexact=email.strip(), is_active=True).first()

@@ -1,4 +1,5 @@
 from django.contrib import admin, messages
+from django.utils.html import format_html
 
 from apps.common.exceptions import DomainError
 
@@ -31,17 +32,43 @@ class PaymentEventInline(admin.TabularInline):
 
 @admin.register(PaymentAttempt)
 class PaymentAttemptAdmin(ReadOnlyAdmin):
-    list_display = ("reference", "order", "provider", "amount", "currency", "status", "created_at")
+    list_display = ("reference", "order", "provider", "amount", "currency", "status", "receipt_link", "created_at")
     list_filter = ("status", "provider")
     search_fields = ("reference", "order__id", "order__user__email")
     date_hierarchy = "created_at"
     list_select_related = ("order",)
     list_per_page = 50
     inlines = [PaymentEventInline]
-    actions = ["refund"]
+    actions = ["confirm_transfer", "reject_transfer", "refund"]
+
+    @admin.display(description="comprobante")
+    def receipt_link(self, obj):
+        if not obj.receipt:
+            return "-"
+        return format_html('<a href="{}" target="_blank">ver</a>', obj.receipt.url)
+
+    def has_confirm_permission(self, request):
+        return request.user.has_perm("payments.confirm_paymentattempt")
 
     def has_refund_permission(self, request):
         return request.user.has_perm("payments.refund_paymentattempt")
+
+    def _confirm(self, request, queryset, accepted: bool, ok_message: str):
+        for attempt in queryset:
+            try:
+                services.confirm_transfer(attempt.pk, request.user, accepted=accepted)
+            except DomainError as exc:
+                self.message_user(request, f"{attempt.reference}: {exc.message}", level=messages.ERROR)
+            else:
+                self.message_user(request, f"{attempt.reference}: {ok_message}")
+
+    @admin.action(description="Confirmar transferencia (verificado el comprobante)", permissions=["confirm"])
+    def confirm_transfer(self, request, queryset):
+        self._confirm(request, queryset.filter(provider="transfer"), True, "confirmada")
+
+    @admin.action(description="Rechazar transferencia", permissions=["confirm"])
+    def reject_transfer(self, request, queryset):
+        self._confirm(request, queryset.filter(provider="transfer"), False, "rechazada")
 
     @admin.action(description="Devolver pago (si el proveedor lo soporta)", permissions=["refund"])
     def refund(self, request, queryset):

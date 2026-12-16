@@ -12,5 +12,6 @@ CORS_ALLOWED_ORIGINS = env.list(
 
 PAYMENT_FAKE_ENABLED = env.bool("PAYMENT_FAKE_ENABLED", default=True)
 PAYMENT_FAKE_WEBHOOK_SECRET = env("PAYMENT_FAKE_WEBHOOK_SECRET", default="local-fake-webhook-secret")
+PAYMENT_DEFAULT_PROVIDER = env("PAYMENT_DEFAULT_PROVIDER", default="transfer")
 LOG_FORMAT = env("LOG_FORMAT", default="plain")
 LOGGING["handlers"]["console"]["formatter"] = LOG_FORMAT  # noqa: F405

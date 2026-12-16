@@ -11,7 +11,7 @@ class OrderItemInline(admin.TabularInline):
     extra = 0
     max_num = 0
     can_delete = False
-    fields = ("product_name", "product_sku", "store_name", "quantity", "unit_price", "tax_amount", "line_total")
+    fields = ("product_name", "product_sku", "provider_name", "quantity", "unit_price", "tax_amount", "line_total")
     readonly_fields = fields
 
     def has_add_permission(self, request, obj=None):
@@ -32,14 +32,14 @@ class HistoryInline(admin.TabularInline):
 
 @admin.register(Order)
 class OrderAdmin(admin.ModelAdmin):
-    list_display = ("id", "user", "status", "total", "currency", "external_confirmation", "refund_status", "created_at")
-    list_filter = ("status", "external_confirmation", "refund_status", "has_external_items")
+    list_display = ("id", "user", "status", "total", "currency", "refund_status", "created_at")
+    list_filter = ("status", "refund_status")
     search_fields = ("id", "user__email", "shipping_city")
     date_hierarchy = "created_at"
     list_select_related = ("user",)
     list_per_page = 50
     inlines = [OrderItemInline, HistoryInline]
-    actions = ["cancel_orders", "confirm_external", "reject_external", "accept_review", "reject_review"]
+    actions = ["cancel_orders", "accept_review", "reject_review"]
 
     def get_readonly_fields(self, request, obj=None):
         return [f.name for f in self.model._meta.fields]  # todo es de solo lectura; los cambios van por acciones
@@ -68,14 +68,6 @@ class OrderAdmin(admin.ModelAdmin):
             lambda o: services.cancel_order(o.pk, request.user, "cancelled by operator (admin)"),
             "Cancelados",
         )
-
-    @admin.action(description="Confirmar productos externos", permissions=["change"])
-    def confirm_external(self, request, queryset):
-        self._run(request, queryset, lambda o: services.confirm_external_items(o.pk, request.user, True), "Confirmados")
-
-    @admin.action(description="Rechazar productos externos (cancela)", permissions=["change"])
-    def reject_external(self, request, queryset):
-        self._run(request, queryset, lambda o: services.confirm_external_items(o.pk, request.user, False), "Rechazados")
 
     @admin.action(description="Revisión de pago: aceptar", permissions=["change"])
     def accept_review(self, request, queryset):

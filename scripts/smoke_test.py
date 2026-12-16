@@ -1,10 +1,13 @@
-"""Smoke test E2E contra un servidor en ejecución (proveedor de pagos FAKE).
+"""Smoke test E2E contra un servidor en ejecución (comprador + proveedor; confirmación de pago vía proveedor FAKE,
+ya que la transferencia real requiere confirmación manual de un administrador en Django Admin).
 
 Uso (tras `docker compose up --build` y `seed_demo`):
     python scripts/smoke_test.py --url http://localhost:8000 --webhook-secret local-fake-webhook-secret
 
-Registra un cliente nuevo, agrega un producto propio, cotiza, crea el pedido, inicia el pago, envía el webhook
-firmado y consulta pedido y entrega. Sale con código != 0 si algo falla.
+Registra un proveedor nuevo y publica un producto (queda oculto hasta que un administrador lo cura), luego un
+comprador compra uno de los productos ya curados (sembrados por seed_demo): agrega al carrito, cotiza, crea el
+pedido, cotiza una transferencia (ve las instrucciones bancarias) y además paga con el proveedor simulado para
+demostrar el flujo de webhook de punta a punta. Sale con código != 0 si algo falla.
 """
 
 import argparse
@@ -51,23 +54,37 @@ def main():
     expect("health live", call(base, "GET", "/health/live/")[0], 200)
     expect("health ready", call(base, "GET", "/health/ready/")[0], 200)
 
-    email = f"smoke-{uuid.uuid4().hex[:8]}@example.com"
+    # --- Proveedor: se registra y publica un producto (queda oculto hasta que lo revise un administrador) ---
+    supplier_email = f"proveedor-{uuid.uuid4().hex[:8]}@example.com"
     password = f"Sm0ke-{uuid.uuid4().hex}"
+    status, supplier_reg = call(
+        base, "POST", "/api/v1/auth/register-supplier/",
+        {"email": supplier_email, "password": password, "store_name": f"Tienda {uuid.uuid4().hex[:6]}"},
+    )
+    expect("register supplier", status, 201)
+    supplier_token = supplier_reg["access"]
+    status, new_offer = call(
+        base, "POST", "/api/v1/supplier/products/",
+        {"name": "Producto de prueba", "price": "3.33", "stock": 10}, supplier_token,
+    )
+    expect("supplier creates product", status, 201)
+    status, _ = call(base, "GET", f"/api/v1/products/{new_offer['product_id']}/", token=supplier_token)
+    expect("unreviewed product is hidden from the public catalog", status, 404)
+
+    # --- Comprador: usa el catálogo ya curado por seed_demo ---
+    email = f"smoke-{uuid.uuid4().hex[:8]}@example.com"
     status, reg = call(base, "POST", "/api/v1/auth/register/", {"email": email, "password": password})
-    expect("register", status, 201)
+    expect("register customer", status, 201)
     token = reg["access"]
 
-    status, products = call(base, "GET", "/api/v1/stores/")
-    own = next(s for s in products["results"] if s["store_type"] == "OWN")
-    status, listing = call(base, "GET", f"/api/v1/products/?store={own['slug']}&availability=AVAILABLE")
+    status, listing = call(base, "GET", "/api/v1/products/?in_stock=true&page_size=1")
     expect("catalog list", status, 200)
     product = listing["results"][0]
-    status, offers = call(base, "GET", f"/api/v1/products/{product['id']}/offers/")
-    offer = offers["results"][0]
+    expect("product has a single curated price", product["price"] is not None, True)
 
     status, addr = call(base, "POST", "/api/v1/addresses/", {"address_line": "Av. Smoke 1", "city": "Quito"}, token)
     expect("create address", status, 201)
-    status, _ = call(base, "POST", "/api/v1/cart/items/", {"offer_id": offer["id"], "quantity": 1}, token)
+    status, _ = call(base, "POST", "/api/v1/cart/items/", {"offer_id": product["offer_id"], "quantity": 1}, token)
     expect("add to cart", status, 201)
     status, quote = call(base, "POST", "/api/v1/checkout/quote/", {"address_id": addr["id"]}, token)
     expect("quote", status, 201)
@@ -77,8 +94,24 @@ def main():
     status, again = call(base, "POST", "/api/v1/orders/", {"quote_id": quote["id"]}, token, {"Idempotency-Key": key})
     expect("idempotent replay returns same order", (status, again["id"]), (200, order["id"]))
 
-    status, attempt = call(base, "POST", f"/api/v1/orders/{order['id']}/payments/", {}, token)
-    expect("create payment", status, 201)
+    # Transferencia bancaria: el cliente ve las instrucciones; no hay webhook automático.
+    status, transfer_attempt = call(base, "POST", f"/api/v1/orders/{order['id']}/payments/", {"provider": "transfer"}, token)
+    expect("create transfer payment", status, 201)
+    expect("transfer has bank instructions", bool(transfer_attempt["instructions"]), True)
+    status, webhook_rejected = call(base, "POST", "/api/v1/webhooks/payments/transfer/", {})
+    expect("transfer has no automatic webhook", status, 400)
+
+    # Para probar el pago de punta a punta sin un administrador, usamos un segundo pedido con el proveedor simulado.
+    status, _ = call(base, "POST", "/api/v1/cart/items/", {"offer_id": product["offer_id"], "quantity": 1}, token)
+    expect("add to cart (second order)", status, 201)
+    status, quote2 = call(base, "POST", "/api/v1/checkout/quote/", {"address_id": addr["id"]}, token)
+    expect("quote (second order)", status, 201)
+    status, order2 = call(
+        base, "POST", "/api/v1/orders/", {"quote_id": quote2["id"]}, token, {"Idempotency-Key": f"smoke-{uuid.uuid4().hex}"},
+    )
+    expect("create order (second order)", status, 201)
+    status, attempt = call(base, "POST", f"/api/v1/orders/{order2['id']}/payments/", {"provider": "fake"}, token)
+    expect("create fake payment", status, 201)
 
     body = json.dumps({
         "event_id": uuid.uuid4().hex, "reference": attempt["reference"], "status": "SUCCEEDED",
@@ -90,13 +123,13 @@ def main():
     status, bad = call(base, "POST", "/api/v1/webhooks/payments/fake/", raw=body, headers={"X-Fake-Signature": "bad"})
     expect("forged webhook rejected", status, 401)
 
-    status, detail = call(base, "GET", f"/api/v1/orders/{order['id']}/", token=token)
+    status, detail = call(base, "GET", f"/api/v1/orders/{order2['id']}/", token=token)
     expect("order is preparing", (status, detail["status"]), (200, "PREPARING"))
-    status, delivery = call(base, "GET", f"/api/v1/orders/{order['id']}/delivery/", token=token)
+    status, delivery = call(base, "GET", f"/api/v1/orders/{order2['id']}/delivery/", token=token)
     expect("delivery visible", (status, delivery["status"]), (200, "PENDING"))
 
     status, other = call(base, "POST", "/api/v1/auth/register/", {"email": f"o-{email}", "password": password})
-    status, _ = call(base, "GET", f"/api/v1/orders/{order['id']}/", token=other["access"])
+    status, _ = call(base, "GET", f"/api/v1/orders/{order2['id']}/", token=other["access"])
     expect("another customer cannot read the order", status, 404)
     print("SMOKE TEST OK")
 

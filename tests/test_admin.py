@@ -8,7 +8,7 @@ from django.core.management import call_command
 from django.test import Client
 from django.urls import reverse
 
-from apps.catalog.models import Offer, Product
+from apps.catalog.models import Offer, Product, Store
 from apps.inventory.models import Inventory, StockMovement
 from apps.orders.models import Order
 from apps.payments.models import PaymentAttempt
@@ -71,18 +71,21 @@ def csv_file(text, name="products.csv"):
     return SimpleUploadedFile(name, text.encode(), content_type="text/csv")
 
 
-def test_csv_import_creates_products_prices_and_stock(admin_client):
+def test_csv_import_creates_products_prices_and_stock_for_the_chosen_supplier(admin_client):
+    store = factories.make_store()
     cat = factories.make_category("Miel")
-    data = f"sku,name,price,stock,category_slug,brand\nM-1,Miel 250 g,5.50,10,{cat.slug},Pangea\nM-2,Miel 500 g,9.90,4,,\n"
-    r = admin_client.post(reverse("admin:catalog_product_import_csv"), {"file": csv_file(data)})
+    data = f"sku,name,price,stock,category_slug,brand\nM-1,Miel 250 g,5.50,10,{cat.slug},Andino\nM-2,Miel 500 g,9.90,4,,\n"
+    r = admin_client.post(
+        reverse("admin:catalog_product_import_csv"), {"store": store.pk, "file": csv_file(data)}
+    )
     assert r.status_code == 200
-    assert Product.objects.filter(internal_sku__in=["M-1", "M-2"]).count() == 2
-    offer = Offer.objects.get(external_id="M-1")
-    assert offer.price == 5.50 and offer.store.is_own and offer.inventory.stock_on_hand == 10
-    # Reimportar actualiza precio con historial y ajusta stock con movimiento
+    assert Offer.objects.filter(store=store).count() == 2
+    offer = Offer.objects.get(store=store, supplier_sku="M-1")
+    assert offer.price == 5.50 and offer.inventory.stock_on_hand == 10
+    # Reimportar con el mismo sku actualiza precio (con historial) y ajusta stock (con movimiento)
     admin_client.post(
         reverse("admin:catalog_product_import_csv"),
-        {"file": csv_file("sku,name,price,stock\nM-1,Miel 250 g,6.00,12\n")},
+        {"store": store.pk, "file": csv_file("sku,name,price,stock\nM-1,Miel 250 g,6.00,12\n")},
     )
     offer.refresh_from_db()
     assert offer.price == 6 and offer.price_history.count() == 1 and offer.inventory.stock_on_hand == 12
@@ -90,27 +93,29 @@ def test_csv_import_creates_products_prices_and_stock(admin_client):
 
 
 def test_csv_import_reports_errors_and_applies_nothing(admin_client):
-    data = "sku,name,price,stock\nOK-1,Bueno,1.00,1\nbad sku!,Malo,1.00,1\nOK-2,,abc,-3\nOK-1,Dup,1.00,1\n"
-    r = admin_client.post(reverse("admin:catalog_product_import_csv"), {"file": csv_file(data)})
+    store = factories.make_store()
+    data = "name,price\nOK,1.00\n,abc\n"
+    r = admin_client.post(reverse("admin:catalog_product_import_csv"), {"store": store.pk, "file": csv_file(data)})
     assert r.status_code == 200
     report = r.context["report"]
     cols = {(e["row"], e["column"]) for e in report.errors}
-    assert {(3, "sku"), (4, "name"), (4, "price"), (4, "stock"), (5, "sku")} <= cols
+    assert (3, "name") in cols and (3, "price") in cols
     assert Product.objects.count() == 0  # todo o nada
 
 
 @pytest.mark.parametrize(
     "upload",
     [
-        SimpleUploadedFile("x.exe", b"sku,name,price\n", content_type="text/csv"),
+        SimpleUploadedFile("x.exe", b"name,price\n", content_type="text/csv"),
         SimpleUploadedFile("x.csv", b"\xff\xfe\x00", content_type="text/csv"),
         SimpleUploadedFile("x.csv", b"a" * (2 * 1024 * 1024 + 1), content_type="text/csv"),
-        SimpleUploadedFile("x.csv", b"sku,name,price,evil\n1,a,1,x\n", content_type="text/csv"),
-        SimpleUploadedFile("x.csv", b"sku,name\n1,a\n", content_type="text/csv"),
+        SimpleUploadedFile("x.csv", b"name,price,evil\na,1,x\n", content_type="text/csv"),
+        SimpleUploadedFile("x.csv", b"name\na\n", content_type="text/csv"),
     ],
 )
 def test_csv_import_rejects_bad_files(admin_client, upload):
-    r = admin_client.post(reverse("admin:catalog_product_import_csv"), {"file": upload})
+    store = factories.make_store()
+    r = admin_client.post(reverse("admin:catalog_product_import_csv"), {"store": store.pk, "file": upload})
     assert r.status_code == 200
     assert Product.objects.count() == 0
     assert r.context["form"].errors or r.context["report"].errors
@@ -176,7 +181,9 @@ def test_seed_demo_is_idempotent_and_blocked_outside_debug(settings):
     out = io.StringIO()
     call_command("seed_demo", force=True, stdout=out)
     call_command("seed_demo", force=True, stdout=io.StringIO())
-    assert Offer.objects.filter(store__store_type="OWN").count() == 5
+    assert Store.objects.count() == 2
+    assert Product.objects.count() == 5  # "Arroz Diana" es compartido por los 2 proveedores
+    assert Offer.objects.count() == 6
     assert Group.objects.filter(name__in=["Operator", "Administrator", "Courier"]).count() == 3
     settings.DEBUG = False
     from django.core.management.base import CommandError

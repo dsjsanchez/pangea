@@ -4,6 +4,8 @@ from django.core.exceptions import PermissionDenied
 from django.template.response import TemplateResponse
 from django.urls import path, reverse
 
+from apps.common.audit import record_audit
+
 from . import csv_import
 from .models import Category, Offer, PriceHistory, Product, Store
 from .services import log_price_change
@@ -11,9 +13,10 @@ from .services import log_price_change
 
 @admin.register(Store)
 class StoreAdmin(admin.ModelAdmin):
-    list_display = ("name", "slug", "store_type", "status")
-    list_filter = ("store_type", "status")
-    search_fields = ("name", "slug")
+    list_display = ("name", "slug", "owner", "status")
+    list_filter = ("status",)
+    search_fields = ("name", "slug", "owner__email")
+    autocomplete_fields = ("owner",)
     prepopulated_fields = {"slug": ("name",)}
 
 
@@ -28,6 +31,7 @@ class CategoryAdmin(admin.ModelAdmin):
 
 
 class CsvUploadForm(forms.Form):
+    store = forms.ModelChoiceField(queryset=Store.objects.all(), label="Proveedor")
     file = forms.FileField(label="Archivo CSV")
 
     def clean_file(self):
@@ -37,12 +41,20 @@ class CsvUploadForm(forms.Form):
 
 
 class OfferInline(admin.TabularInline):
+    """Ofertas de distintos proveedores para este producto; aquí el administrador compara precios."""
+
     model = Offer
+    fk_name = "product"
     extra = 0
-    fields = ("store", "external_id", "price", "availability", "last_seen_at")
-    readonly_fields = ("store", "external_id", "price", "availability", "last_seen_at")
+    fields = ("store", "supplier_sku", "price", "is_active", "stock_display")
+    readonly_fields = ("store", "supplier_sku", "price", "is_active", "stock_display")
     can_delete = False
     show_change_link = True
+
+    @admin.display(description="stock")
+    def stock_display(self, obj):
+        inv = getattr(obj, "inventory", None)
+        return inv.available if inv else "-"
 
     def has_add_permission(self, request, obj=None):
         return False
@@ -50,17 +62,39 @@ class OfferInline(admin.TabularInline):
 
 @admin.register(Product)
 class ProductAdmin(admin.ModelAdmin):
-    list_display = ("name", "brand", "internal_sku", "category", "status", "is_provisional", "updated_at")
+    list_display = ("name", "brand", "internal_sku", "category", "status", "is_provisional", "selected_offer", "updated_at")
     list_filter = ("status", "is_provisional", "category")
     search_fields = ("name", "brand", "internal_sku", "barcode")
     autocomplete_fields = ("category",)
     list_per_page = 50
-    list_select_related = ("category",)
+    list_select_related = ("category", "selected_offer__store")
     inlines = [OfferInline]
     change_list_template = "admin/catalog/product/change_list.html"
+    fields = (
+        "name", "brand", "description", "internal_sku", "barcode", "unit", "image",
+        "status", "category", "tax_rate", "selected_offer", "is_provisional",
+    )
 
     def get_readonly_fields(self, request, obj=None):
-        return ("internal_sku", "created_at", "updated_at") if obj else ("created_at", "updated_at")
+        return ("internal_sku", "is_provisional") if obj else ()
+
+    def get_form(self, request, obj=None, **kwargs):
+        form = super().get_form(request, obj, **kwargs)
+        if obj is not None and "selected_offer" in form.base_fields:
+            # El administrador solo puede elegir entre las ofertas de ESTE producto.
+            form.base_fields["selected_offer"].queryset = Offer.objects.filter(product=obj).select_related("store")
+            form.base_fields["selected_offer"].help_text = (
+                "Precio y proveedor que verá el cliente para este producto."
+            )
+        return form
+
+    def save_model(self, request, obj, form, change):
+        selected_offer_changed = change and "selected_offer" in form.changed_data
+        if selected_offer_changed and obj.selected_offer is not None:
+            obj.is_provisional = False
+        super().save_model(request, obj, form, change)
+        if selected_offer_changed:
+            record_audit(request.user, "product.offer_selected", obj, {"offer_id": obj.selected_offer_id})
 
     def get_urls(self):
         custom = [path("import-csv/", self.admin_site.admin_view(self.import_csv), name="catalog_product_import_csv")]
@@ -73,7 +107,9 @@ class ProductAdmin(admin.ModelAdmin):
         if request.method == "POST":
             form = CsvUploadForm(request.POST, request.FILES)
             if form.is_valid():
-                report = csv_import.import_own_products(form.cleaned_data["file"].read(), actor=request.user)
+                report = csv_import.import_supplier_products(
+                    form.cleaned_data["file"].read(), form.cleaned_data["store"], actor=request.user
+                )
                 if report.ok:
                     messages.success(request, f"Importadas {report.rows} filas ({report.created} nuevas).")
         else:
@@ -81,7 +117,7 @@ class ProductAdmin(admin.ModelAdmin):
         context = {
             **self.admin_site.each_context(request),
             "opts": self.model._meta,
-            "title": "Importar productos propios (CSV)",
+            "title": "Importar productos de un proveedor (CSV)",
             "form": form,
             "report": report,
             "columns": ", ".join(csv_import.REQUIRED + csv_import.OPTIONAL),
@@ -103,24 +139,22 @@ class PriceHistoryInline(admin.TabularInline):
 
 @admin.register(Offer)
 class OfferAdmin(admin.ModelAdmin):
-    list_display = ("id", "product", "store", "external_id", "price", "availability", "last_seen_at")
-    list_filter = ("store", "availability")
-    search_fields = ("product__name", "product__internal_sku", "external_id")
-    autocomplete_fields = ("product",)
+    """Reasignar 'product' permite fusionar un producto duplicado (creado por un proveedor)
+    con el producto canónico ya existente de otro proveedor."""
+
+    list_display = ("id", "product", "store", "supplier_sku", "price", "is_active", "stock_display", "updated_at")
+    list_filter = ("store", "is_active")
+    search_fields = ("product__name", "product__internal_sku", "supplier_sku")
+    autocomplete_fields = ("product", "store")
     list_select_related = ("product", "store")
     list_per_page = 50
     inlines = [PriceHistoryInline]
-    readonly_fields = ("updated_at",)
+    readonly_fields = ("updated_at", "created_at")
 
-    def get_readonly_fields(self, request, obj=None):
-        base = list(super().get_readonly_fields(request, obj))
-        if obj is None:
-            return base
-        base += ["store", "external_id"]
-        if not obj.store.is_own:
-            # Datos de fuentes externas: solo la importación los modifica; el operador puede reasignar el producto.
-            base += ["price", "availability", "source_url", "last_seen_at"]
-        return base
+    @admin.display(description="stock")
+    def stock_display(self, obj):
+        inv = getattr(obj, "inventory", None)
+        return inv.available if inv else "-"
 
     def save_model(self, request, obj, form, change):
         old_price = Offer.objects.filter(pk=obj.pk).values_list("price", flat=True).first() if change else None
@@ -128,15 +162,12 @@ class OfferAdmin(admin.ModelAdmin):
         if change and old_price is not None and old_price != obj.price:
             log_price_change(obj, old_price, obj.price, "admin", request.user)
 
-    def has_delete_permission(self, request, obj=None):
-        return super().has_delete_permission(request, obj) and (obj is None or obj.store.is_own)
-
 
 @admin.register(PriceHistory)
 class PriceHistoryAdmin(admin.ModelAdmin):
     list_display = ("offer", "old_price", "new_price", "source", "changed_at")
     list_filter = ("source",)
-    search_fields = ("offer__external_id", "offer__product__name")
+    search_fields = ("offer__supplier_sku", "offer__product__name")
     date_hierarchy = "changed_at"
     list_per_page = 50
 

@@ -1,6 +1,7 @@
 from datetime import timedelta
 
 import pytest
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.utils import timezone
 
 from apps.inventory.models import Inventory, StockMovement
@@ -83,9 +84,9 @@ def test_webhook_rejects_bad_signature_and_garbage(setup):
     assert Order.objects.get(pk=order["id"]).status == "PENDING_PAYMENT"
 
 
-def test_provider_not_configured_datafast_is_unavailable(auth_client, setup):
+def test_unknown_provider_is_unavailable(auth_client, setup):
     _, order, _ = setup
-    r = auth_client.post(f"/api/v1/orders/{order['id']}/payments/", {"provider": "datafast"}, format="json")
+    r = auth_client.post(f"/api/v1/orders/{order['id']}/payments/", {"provider": "paypal"}, format="json")
     assert r.status_code == 400 and r.data["code"] == "provider_unavailable"
 
 
@@ -128,14 +129,6 @@ def test_expiry_releases_reservation_and_expires_attempt(setup):
     assert StockMovement.objects.filter(movement_type="RELEASE").count() == 1
 
 
-def test_expiry_reconciles_with_provider_before_cancelling(setup):
-    offer, order, attempt = setup
-    PaymentAttempt.objects.filter(pk=attempt["id"]).update(provider_payload={"simulated_status": "SUCCEEDED"})
-    Order.objects.filter(pk=order["id"]).update(payment_expires_at=timezone.now() - timedelta(minutes=1))
-    order_services.expire_unpaid_orders()
-    assert Order.objects.get(pk=order["id"]).status == "PREPARING"  # el pago existía: no se cancela
-
-
 def test_late_payment_after_expiry_goes_to_review_without_duplicates(setup):
     offer, order, attempt = setup
     Order.objects.filter(pk=order["id"]).update(payment_expires_at=timezone.now() - timedelta(minutes=1))
@@ -156,16 +149,6 @@ def test_late_payment_after_expiry_goes_to_review_without_duplicates(setup):
     Order.objects.filter(pk=o.pk).update(status="PAYMENT_REVIEW")
     with pytest.raises(ConflictError):
         order_services.resolve_payment_review(o.pk, staff, accept=True)
-
-
-def test_reconcile_pending_payments_task_pays_order(setup):
-    offer, order, attempt = setup
-    PaymentAttempt.objects.filter(pk=attempt["id"]).update(
-        provider_payload={"simulated_status": "SUCCEEDED"}, updated_at=timezone.now() - timedelta(minutes=30)
-    )
-    assert payment_services.reconcile_pending_payments() == 1
-    assert Order.objects.get(pk=order["id"]).status == "PREPARING"
-    assert payment_services.reconcile_pending_payments() == 0
 
 
 def test_paid_order_cannot_be_cancelled_by_customer_but_staff_compensates(auth_client, setup):
@@ -224,3 +207,55 @@ def test_second_customer_cannot_see_payments(setup):
     _, order, _ = setup
     other = client_for(factories.make_user())
     assert other.get(f"/api/v1/orders/{order['id']}/payments/").status_code == 404
+
+
+# --- Transferencia bancaria (único medio real) ---------------------------------------
+def test_transfer_shows_bank_instructions_and_has_no_automatic_webhook(auth_client, address):
+    offer = factories.make_own_offer(stock=5)
+    order, attempt = full_order(auth_client, offer, address, provider="transfer")
+    assert attempt["provider"] == "transfer" and attempt["checkout_url"] == ""
+    assert "transfiera" in attempt["instructions"].lower()
+    assert Order.objects.get(pk=order["id"]).status == "PENDING_PAYMENT"
+    # Ningún banco envía webhooks: el endpoint rechaza con provider_unavailable.
+    r = auth_client.post("/api/v1/webhooks/payments/transfer/", {}, format="json")
+    assert r.status_code == 400 and r.data["code"] == "provider_unavailable"
+
+
+def test_customer_uploads_receipt_and_admin_confirms_transfer(auth_client, address):
+    offer = factories.make_own_offer(stock=5)
+    order, attempt = full_order(auth_client, offer, address, provider="transfer")
+    upload = SimpleUploadedFile("comprobante.jpg", b"fake-image-bytes", content_type="image/jpeg")
+    r = auth_client.post(
+        f"/api/v1/orders/{order['id']}/payments/{attempt['id']}/receipt/", {"receipt": upload}, format="multipart"
+    )
+    assert r.status_code == 200 and r.data["receipt"]
+
+    staff = factories.make_user(is_staff=True)
+    confirmed = payment_services.confirm_transfer(attempt["id"], staff, accepted=True)
+    assert confirmed.status == "SUCCEEDED"
+    assert Order.objects.get(pk=order["id"]).status == "PREPARING"
+    # Confirmar dos veces no duplica el efecto
+    from apps.common.exceptions import ConflictError
+
+    with pytest.raises(ConflictError):
+        payment_services.confirm_transfer(attempt["id"], staff, accepted=True)
+
+
+def test_admin_can_reject_a_transfer(auth_client, address):
+    offer = factories.make_own_offer(stock=5)
+    order, attempt = full_order(auth_client, offer, address, provider="transfer")
+    staff = factories.make_user(is_staff=True)
+    rejected = payment_services.confirm_transfer(attempt["id"], staff, accepted=False, note="comprobante inválido")
+    assert rejected.status == "FAILED"
+    assert Order.objects.get(pk=order["id"]).status == "PENDING_PAYMENT"
+
+
+def test_other_customer_cannot_upload_receipt_for_someone_elses_payment(auth_client, address):
+    offer = factories.make_own_offer(stock=5)
+    order, attempt = full_order(auth_client, offer, address, provider="transfer")
+    other = client_for(factories.make_user())
+    upload = SimpleUploadedFile("comprobante.jpg", b"x", content_type="image/jpeg")
+    r = other.post(
+        f"/api/v1/orders/{order['id']}/payments/{attempt['id']}/receipt/", {"receipt": upload}, format="multipart"
+    )
+    assert r.status_code == 404

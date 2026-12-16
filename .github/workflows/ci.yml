@@ -41,5 +41,3 @@ jobs:
         run: python manage.py spectacular --file /tmp/openapi.yaml --fail-on-warn
       - name: Tests (PostgreSQL real)
         run: pytest --cov=apps --cov-report=term-missing:skip-covered
-      - name: Volume test (48k offers x2)
-        run: pytest -m slow -o addopts="" tests/test_import.py

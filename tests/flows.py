@@ -15,9 +15,9 @@ def place_order(c, quote_id, key="idem-key-00001"):
     return c.post("/api/v1/orders/", {"quote_id": str(quote_id)}, format="json", headers={"Idempotency-Key": key})
 
 
-def create_payment(c, order_id, key=None):
+def create_payment(c, order_id, key=None, provider="fake"):
     headers = {"Idempotency-Key": key} if key else {}
-    return c.post(f"/api/v1/orders/{order_id}/payments/", {}, format="json", headers=headers)
+    return c.post(f"/api/v1/orders/{order_id}/payments/", {"provider": provider}, format="json", headers=headers)
 
 
 def send_webhook(reference, status="SUCCEEDED", amount=None, event_id=None, currency="USD", provider="fake"):
@@ -28,13 +28,13 @@ def send_webhook(reference, status="SUCCEEDED", amount=None, event_id=None, curr
     )
 
 
-def full_order(c, offer, address, qty=1, key="idem-key-00001"):
+def full_order(c, offer, address, qty=1, key="idem-key-00001", provider="fake"):
     """Carrito -> cotización -> pedido -> intento de pago. Devuelve (order_json, attempt_json)."""
     assert add_to_cart(c, offer, qty).status_code == 201
     q = get_quote(c, address)
     assert q.status_code == 201, q.data
     o = place_order(c, q.data["id"], key)
     assert o.status_code == 201, o.data
-    p = create_payment(c, o.data["id"])
+    p = create_payment(c, o.data["id"], provider=provider)
     assert p.status_code == 201, p.data
     return o.data, p.data

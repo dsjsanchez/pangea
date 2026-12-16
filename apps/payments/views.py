@@ -1,6 +1,7 @@
 from django.conf import settings
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import status
+from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -11,7 +12,12 @@ from apps.orders.models import Order
 
 from . import services
 from .models import PaymentAttempt
-from .serializers import PaymentAttemptSerializer, PaymentCreateSerializer, WebhookResponseSerializer
+from .serializers import (
+    PaymentAttemptSerializer,
+    PaymentCreateSerializer,
+    ReceiptUploadSerializer,
+    WebhookResponseSerializer,
+)
 
 
 @extend_schema(tags=["payments"])
@@ -50,8 +56,23 @@ class OrderPaymentsView(APIView):
 
 
 @extend_schema(tags=["payments"])
+class PaymentReceiptUploadView(APIView):
+    throttle_classes = [SettingsScopedRateThrottle]
+    throttle_scope = "payments"
+    parser_classes = [MultiPartParser, FormParser]
+
+    @extend_schema(request=ReceiptUploadSerializer, responses=PaymentAttemptSerializer)
+    def post(self, request, order_id, payment_id):
+        serializer = ReceiptUploadSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        attempt = services.upload_receipt(order_id, payment_id, request.user, serializer.validated_data["receipt"])
+        return Response(PaymentAttemptSerializer(attempt).data)
+
+
+@extend_schema(tags=["payments"])
 class PaymentWebhookView(APIView):
-    """Sin JWT: la autenticidad se verifica con la firma del proveedor sobre el cuerpo crudo."""
+    """Sin JWT: la autenticidad se verifica con la firma del proveedor sobre el cuerpo crudo.
+    El proveedor 'transfer' no usa este endpoint (confirmación manual por un administrador)."""
 
     authentication_classes: list = []
     permission_classes = [AllowAny]

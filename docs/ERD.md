@@ -3,15 +3,17 @@
 ```mermaid
 erDiagram
     User ||--o{ Address : tiene
+    User ||--o| Store : "es proveedor de (opcional)"
     User ||--o{ Cart : tiene
     Cart ||--o{ CartItem : contiene
     Offer ||--o{ CartItem : "referenciada por"
     Store ||--o{ Offer : publica
-    Product ||--o{ Offer : "tiene ofertas"
+    Product ||--o{ Offer : "tiene ofertas de proveedores"
+    Product ||--o| Offer : "selected_offer (la que ve el cliente)"
     Category ||--o{ Product : clasifica
     Category ||--o{ Category : "padre/hijo"
     Offer ||--o{ PriceHistory : registra
-    Offer ||--o| Inventory : "solo tienda propia"
+    Offer ||--o| Inventory : "stock del proveedor"
     Inventory ||--o{ StockMovement : "libro de movimientos"
     User ||--o{ Quote : solicita
     Quote ||--o| Order : "se consume en"
@@ -19,12 +21,10 @@ erDiagram
     Order ||--|{ OrderItem : "snapshot"
     Order ||--o{ OrderStatusHistory : historial
     Order ||--o{ PaymentAttempt : "intentos de pago"
-    PaymentAttempt ||--o{ PaymentEvent : "eventos del proveedor"
+    PaymentAttempt ||--o{ PaymentEvent : "eventos (webhook o confirmación manual)"
     Order ||--o| Delivery : "se crea al pagar"
     Delivery ||--o{ DeliveryEvent : "estados e incidencias"
     User ||--o{ Delivery : "repartidor (opcional)"
-    Store ||--o{ ImportSource : alimenta
-    ImportSource ||--o{ ImportRun : ejecuta
     DeliveryZone }o--o{ Address : "tarifa por ciudad"
     User ||--o{ AuditLog : actor
 
@@ -33,16 +33,18 @@ erDiagram
            string phone
            bool is_active }
     Store { string slug UK
-            string store_type "OWN | EXTERNAL (un solo OWN)"
-            string status }
+            bigint owner_id FK "OneToOne con User (el proveedor)"
+            string status "ACTIVE | INACTIVE" }
     Product { string internal_sku UK
               string barcode
-              bool is_provisional
+              bool is_provisional "pendiente de revisión del administrador"
+              bigint selected_offer_id FK "oferta visible al cliente, elegida por el admin"
               decimal tax_rate "opcional" }
-    Offer { string external_id "UK con store"
+    Offer { bigint product_id FK
+            bigint store_id FK
+            string supplier_sku "informativo, no único globalmente"
             decimal price
-            string availability "AVAILABLE | UNAVAILABLE | UNKNOWN"
-            datetime last_seen_at }
+            bool is_active "el proveedor puede pausarla" }
     Inventory { int stock_on_hand "CHECK >= 0"
                 int reserved "CHECK <= stock_on_hand" }
     Order { uuid id PK
@@ -51,29 +53,26 @@ erDiagram
             decimal total
             string refund_status }
     PaymentAttempt { uuid id PK
+                     string provider "fake (pruebas) | transfer (real)"
                      string reference UK
                      string status
-                     decimal amount }
+                     decimal amount
+                     file receipt "comprobante de transferencia" }
     PaymentEvent { string provider_event_id "UK con provider"
                    string result }
-    ImportRun { string status
-                bool is_complete
-                int found
-                int created }
 ```
 
 ## Restricciones relevantes en BD
 
 | Tabla | Restricción |
 |---|---|
-| `catalog_offer` | `UNIQUE (store, external_id)`, `CHECK price >= 0`, índices `(product, store)`, `(store, last_seen_at)` |
-| `catalog_store` | un único `store_type = 'OWN'` (índice único parcial) |
-| `catalog_product` | índice GIN trigram sobre `UPPER(name)` (búsqueda `icontains`) |
-| `inventory_inventory` | `CHECK stock_on_hand >= 0`, `CHECK reserved >= 0`, `CHECK reserved <= stock_on_hand` |
+| `catalog_offer` | `UNIQUE (store, product)` (un proveedor no duplica oferta sobre el mismo producto), `CHECK price >= 0`, índices `(product, store)`, `(store, is_active)` |
+| `catalog_product` | `selected_offer` (FK a `Offer`, nullable) elegido por el administrador; índices GIN trigram sobre `UPPER(name)` y `UPPER(brand)` |
+| `catalog_store` | `owner` único (`OneToOneField` a `User`) |
+| `inventory_inventory` | `CHECK stock_on_hand >= 0`, `CHECK reserved >= 0`, `CHECK reserved <= stock_on_hand` (aplica a la oferta de cualquier proveedor) |
 | `inventory_stockmovement` | `UNIQUE (order, inventory, movement_type)` -> reservar/liberar/consumir/reingresar es idempotente |
 | `carts_cart` | un carrito activo por usuario (índice único parcial) |
 | `carts_cartitem` | `UNIQUE (cart, offer)`, `CHECK quantity > 0` |
 | `orders_order` | `UNIQUE (user, idempotency_key)` |
-| `payments_paymentattempt` | `reference` único; un único intento abierto (CREATED/PENDING) por pedido |
-| `payments_paymentevent` | `UNIQUE (provider, provider_event_id)` |
-| `integrations_importrun` | una sola corrida `RUNNING` por fuente (bloqueo) |
+| `payments_paymentattempt` | `reference` único; un único intento abierto (CREATED/PENDING) por pedido; permisos `refund_paymentattempt` y `confirm_paymentattempt` |
+| `payments_paymentevent` | `UNIQUE (provider, provider_event_id)` — también cubre las confirmaciones manuales de transferencia (`event_id` sintético) |

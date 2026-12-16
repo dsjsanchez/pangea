@@ -1,41 +1,31 @@
+from django.conf import settings
 from django.contrib.postgres.indexes import GinIndex, OpClass
 from django.core.validators import MinValueValidator
 from django.db import models
-from django.db.models import F, Q
+from django.db.models import Q
 from django.db.models.functions import Upper
-from django.utils import timezone
 
 from .querysets import OfferQuerySet
 
 
 class Store(models.Model):
-    class Type(models.TextChoices):
-        OWN = "OWN", "Propio"
-        EXTERNAL = "EXTERNAL", "Externo"
+    """Perfil de un proveedor: cada proveedor (usuario) tiene exactamente una tienda."""
 
     class Status(models.TextChoices):
         ACTIVE = "ACTIVE", "Activo"
         INACTIVE = "INACTIVE", "Inactivo"
 
+    owner = models.OneToOneField(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="store",
+        help_text="Usuario proveedor dueño de esta tienda.",
+    )
     name = models.CharField(max_length=120, unique=True)
     slug = models.SlugField(max_length=120, unique=True)
-    store_type = models.CharField(max_length=10, choices=Type.choices, default=Type.EXTERNAL)
     status = models.CharField(max_length=10, choices=Status.choices, default=Status.ACTIVE)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
         ordering = ["name"]
-        constraints = [
-            models.UniqueConstraint(
-                fields=["store_type"],
-                condition=Q(store_type="OWN"),
-                name="catalog_store_single_own",
-            )
-        ]
-
-    @property
-    def is_own(self) -> bool:
-        return self.store_type == self.Type.OWN
 
     def __str__(self):
         return self.name
@@ -56,6 +46,9 @@ class Category(models.Model):
 
 
 class Product(models.Model):
+    """Catálogo canónico. Varios proveedores pueden ofertar el mismo producto (ver Offer);
+    `selected_offer` es la oferta que el administrador decidió mostrar al cliente."""
+
     class Status(models.TextChoices):
         ACTIVE = "ACTIVE", "Activo"
         INACTIVE = "INACTIVE", "Inactivo"
@@ -71,7 +64,11 @@ class Product(models.Model):
     status = models.CharField(max_length=10, choices=Status.choices, default=Status.ACTIVE)
     category = models.ForeignKey(Category, null=True, blank=True, on_delete=models.SET_NULL, related_name="products")
     is_provisional = models.BooleanField(
-        default=False, help_text="Creado por importación sin correspondencia revisada."
+        default=True, help_text="Creado por un proveedor; pendiente de revisión del administrador."
+    )
+    selected_offer = models.ForeignKey(
+        "Offer", null=True, blank=True, on_delete=models.SET_NULL, related_name="+",
+        help_text="Oferta (proveedor + precio) que ve el cliente para este producto. La elige el administrador.",
     )
     tax_rate = models.DecimalField(
         max_digits=5,
@@ -98,43 +95,31 @@ class Product(models.Model):
 
 
 class Offer(models.Model):
-    class Availability(models.TextChoices):
-        AVAILABLE = "AVAILABLE", "Disponible"
-        UNAVAILABLE = "UNAVAILABLE", "No disponible"
-        UNKNOWN = "UNKNOWN", "Desconocida"
+    """La oferta de UN proveedor sobre UN producto: su precio y su inventario."""
 
     product = models.ForeignKey(Product, on_delete=models.CASCADE, related_name="offers")
-    store = models.ForeignKey(Store, on_delete=models.PROTECT, related_name="offers")
-    external_id = models.CharField(max_length=100)
+    store = models.ForeignKey(Store, on_delete=models.CASCADE, related_name="offers")
+    supplier_sku = models.CharField(max_length=100, blank=True, help_text="Código interno del proveedor (informativo).")
     price = models.DecimalField(max_digits=12, decimal_places=2, validators=[MinValueValidator(0)])
-    availability = models.CharField(max_length=12, choices=Availability.choices, default=Availability.UNKNOWN)
-    source_url = models.URLField(max_length=500, blank=True)
-    last_seen_at = models.DateTimeField(null=True, blank=True)
-    updated_at = models.DateTimeField(default=timezone.now)
+    is_active = models.BooleanField(default=True, help_text="El proveedor puede pausar su oferta sin borrarla.")
+    updated_at = models.DateTimeField(auto_now=True)
+    created_at = models.DateTimeField(auto_now_add=True)
 
     objects = OfferQuerySet.as_manager()
 
     class Meta:
         ordering = ["id"]
         constraints = [
-            models.UniqueConstraint(fields=["store", "external_id"], name="offer_store_external_id_unique"),
+            models.UniqueConstraint(fields=["store", "product"], name="offer_store_product_unique"),
             models.CheckConstraint(condition=Q(price__gte=0), name="offer_price_non_negative"),
         ]
         indexes = [
             models.Index(fields=["product", "store"]),
-            models.Index(fields=["store", "last_seen_at"]),
-            models.Index(fields=["store", "availability"]),
+            models.Index(fields=["store", "is_active"]),
         ]
 
-    def save(self, *args, **kwargs):
-        self.updated_at = timezone.now()
-        update_fields = kwargs.get("update_fields")
-        if update_fields is not None:
-            kwargs["update_fields"] = {*update_fields, "updated_at"}
-        super().save(*args, **kwargs)
-
     def __str__(self):
-        return f"{self.product_id}@{self.store_id}:{self.external_id}"
+        return f"{self.product_id}@{self.store_id}"
 
 
 class PriceHistory(models.Model):
@@ -142,12 +127,9 @@ class PriceHistory(models.Model):
     old_price = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
     new_price = models.DecimalField(max_digits=12, decimal_places=2)
     source = models.CharField(max_length=64)
-    changed_at = models.DateTimeField(default=timezone.now)
+    changed_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
         ordering = ["-changed_at", "-id"]
         verbose_name_plural = "price history"
         indexes = [models.Index(fields=["offer", "-changed_at"])]
-        constraints = [
-            models.CheckConstraint(condition=~Q(old_price=F("new_price")), name="pricehistory_price_changed")
-        ]
