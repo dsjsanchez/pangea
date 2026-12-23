@@ -35,12 +35,14 @@ def money(value) -> Decimal:
 @dataclass
 class PricedLine:
     offer_id: int
+    product_unit_id: int
     product_id: int
     product_name: str
     product_sku: str
     product_brand: str
     provider_name: str
     unit: str
+    unit_factor: int
     quantity: int
     unit_price: Decimal
     tax_rate: Decimal
@@ -75,19 +77,22 @@ def price_cart(cart: Cart, address: Address) -> Pricing:
     priced = []
     for line in cart_lines:
         offer, product = line.offer, line.offer.product
+        product_unit = line.item.product_unit
         rate = product.tax_rate if product.tax_rate is not None else settings.DEFAULT_TAX_RATE
-        line_total = money(offer.price * line.item.quantity)
+        line_total = money(line.unit_price * line.item.quantity)
         priced.append(
             PricedLine(
                 offer_id=offer.pk,
+                product_unit_id=product_unit.pk,
                 product_id=product.pk,
                 product_name=product.name,
                 product_sku=product.internal_sku,
                 product_brand=product.brand,
                 provider_name=offer.store.name,
-                unit=product.unit,
+                unit=product_unit.sale_unit.name,
+                unit_factor=product_unit.sale_unit.factor,
                 quantity=line.item.quantity,
-                unit_price=offer.price,
+                unit_price=line.unit_price,
                 tax_rate=Decimal(rate),
                 tax_amount=money(line_total * Decimal(rate)),
                 line_total=line_total,
@@ -102,7 +107,7 @@ def price_cart(cart: Cart, address: Address) -> Pricing:
             {
                 "address": address.pk,
                 "lines": [
-                    [p.offer_id, p.quantity, str(p.unit_price), str(p.tax_rate), line.offer.available_stock]
+                    [p.offer_id, p.product_unit_id, p.quantity, str(p.unit_price), str(p.tax_rate), line.offer.available_stock]
                     for p, line in zip(priced, cart_lines, strict=True)
                 ],
                 "fee": str(money(fee)),
@@ -125,6 +130,7 @@ def price_cart(cart: Cart, address: Address) -> Pricing:
 def _line_json(p: PricedLine) -> dict:
     return {
         "offer_id": p.offer_id,
+        "product_unit_id": p.product_unit_id,
         "product_id": p.product_id,
         "product_name": p.product_name,
         "provider_name": p.provider_name,
@@ -243,6 +249,7 @@ def _persist_order(user, quote, pricing, cart, idempotency_key, request_hash) ->
             product_brand=p.product_brand,
             provider_name=p.provider_name,
             unit=p.unit,
+            unit_factor=p.unit_factor,
             quantity=p.quantity,
             unit_price=p.unit_price,
             tax_rate=p.tax_rate,
@@ -251,7 +258,9 @@ def _persist_order(user, quote, pricing, cart, idempotency_key, request_hash) ->
         )
         for p in pricing.lines
     )
-    inventory_services.reserve_for_order(order, [(p.offer_id, p.quantity) for p in pricing.lines], actor=user)
+    inventory_services.reserve_for_order(
+        order, [(p.offer_id, p.quantity * p.unit_factor) for p in pricing.lines], actor=user
+    )
     OrderStatusHistory.objects.create(order=order, from_status="", to_status=O.PENDING_PAYMENT, actor=user)
     quote.consumed_at = now
     quote.save(update_fields=["consumed_at"])

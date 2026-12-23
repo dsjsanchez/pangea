@@ -19,8 +19,6 @@ from .serializers import (
     PasswordResetRequestSerializer,
     RegisterResponseSerializer,
     RegisterSerializer,
-    RegisterSupplierResponseSerializer,
-    RegisterSupplierSerializer,
     UserSerializer,
 )
 
@@ -37,27 +35,6 @@ class RegisterView(APIView):
         serializer.is_valid(raise_exception=True)
         user = services.register_user(**serializer.validated_data)
         body = {"user": UserSerializer(user).data, **services.issue_tokens(user)}
-        return Response(body, status=status.HTTP_201_CREATED)
-
-
-class RegisterSupplierView(APIView):
-    permission_classes = [AllowAny]
-    authentication_classes: list = []
-    throttle_classes = [SettingsScopedRateThrottle]
-    throttle_scope = "register"
-
-    @extend_schema(
-        request=RegisterSupplierSerializer, responses={201: RegisterSupplierResponseSerializer}, tags=["auth"]
-    )
-    def post(self, request):
-        serializer = RegisterSupplierSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        d = dict(serializer.validated_data)
-        store_name = d.pop("store_name")
-        user, store = services.register_supplier(store_name=store_name, **d)
-        from apps.catalog.serializers import StoreSerializer
-
-        body = {"user": UserSerializer(user).data, "store": StoreSerializer(store).data, **services.issue_tokens(user)}
         return Response(body, status=status.HTTP_201_CREATED)
 
 

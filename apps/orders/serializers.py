@@ -42,6 +42,7 @@ class OrderItemSerializer(serializers.ModelSerializer):
             "product_brand",
             "provider_name",
             "unit",
+            "unit_factor",
             "quantity",
             "unit_price",
             "tax_rate",

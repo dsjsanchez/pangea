@@ -1,6 +1,8 @@
 from django.contrib import admin
 from django.contrib.auth.admin import UserAdmin as DjangoUserAdmin
 
+from apps.common.admin import ExportCsvMixin
+
 from .models import Address, User
 
 
@@ -17,7 +19,7 @@ class AddressInline(admin.TabularInline):
 
 
 @admin.register(User)
-class UserAdmin(DjangoUserAdmin):
+class UserAdmin(ExportCsvMixin, DjangoUserAdmin):
     ordering = ("email",)
     list_display = ("email", "first_name", "last_name", "phone", "is_active", "is_staff", "date_joined")
     list_filter = ("is_active", "is_staff", "is_superuser", "groups")
@@ -25,6 +27,7 @@ class UserAdmin(DjangoUserAdmin):
     list_per_page = 50
     readonly_fields = ("last_login", "date_joined")
     inlines = [AddressInline]
+    actions = ["export_as_csv"]
     fieldsets = (
         (None, {"fields": ("email", "password")}),
         ("Datos personales", {"fields": ("first_name", "last_name", "phone")}),
@@ -46,7 +49,7 @@ class UserAdmin(DjangoUserAdmin):
 
 
 @admin.register(Address)
-class AddressAdmin(admin.ModelAdmin):
+class AddressAdmin(ExportCsvMixin, admin.ModelAdmin):
     list_display = ("id", "user", "address_line", "city")
     search_fields = ("user__email", "address_line", "city")
     list_filter = ("city",)

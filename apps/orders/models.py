@@ -95,7 +95,10 @@ class OrderItem(models.Model):
     product_sku = models.CharField(max_length=64)
     product_brand = models.CharField(max_length=120, blank=True)
     provider_name = models.CharField(max_length=120, help_text="Nombre del proveedor que surtió esta línea.")
-    unit = models.CharField(max_length=32, blank=True)
+    unit = models.CharField(max_length=32, blank=True, help_text="Nombre de la unidad de venta (snapshot).")
+    unit_factor = models.PositiveIntegerField(
+        default=1, help_text="Equivalencia en unidades base de inventario consumidas por unidad vendida (snapshot)."
+    )
     quantity = models.PositiveIntegerField()
     unit_price = models.DecimalField(max_digits=12, decimal_places=2)
     tax_rate = models.DecimalField(max_digits=5, decimal_places=4, default=0)

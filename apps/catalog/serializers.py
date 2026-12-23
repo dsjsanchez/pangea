@@ -1,6 +1,7 @@
+from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
-from .models import Category, Offer, Product, Store
+from .models import Category, Offer, OfferUnitPrice, Product, SaleUnit, Store
 
 
 class StoreSerializer(serializers.ModelSerializer):
@@ -21,13 +22,26 @@ class CategoryRefSerializer(serializers.ModelSerializer):
         fields = ["id", "name", "slug"]
 
 
+class ProductUnitPriceSerializer(serializers.Serializer):
+    """Una unidad de venta disponible para el producto, con el precio que fijó el proveedor curado."""
+
+    product_unit_id = serializers.IntegerField()
+    sale_unit_id = serializers.IntegerField()
+    name = serializers.CharField()
+    factor = serializers.IntegerField()
+    price = serializers.DecimalField(max_digits=12, decimal_places=2)
+    available = serializers.BooleanField()
+
+
 class ProductListSerializer(serializers.ModelSerializer):
-    """Catálogo público: un único precio/proveedor por producto (el que eligió el administrador)."""
+    """Catálogo público: un único proveedor por producto (el que eligió el administrador),
+    que puede vender en varias unidades de venta, cada una con su propio precio."""
 
     category = CategoryRefSerializer(read_only=True)
     offer_id = serializers.IntegerField(source="selected_offer.id", read_only=True)
-    price = serializers.DecimalField(source="selected_offer.price", max_digits=12, decimal_places=2, read_only=True)
     provider_name = serializers.CharField(source="selected_offer.store.name", read_only=True)
+    units = serializers.SerializerMethodField()
+    price = serializers.SerializerMethodField(help_text="Precio de la unidad más barata (referencia/orden).")
     available = serializers.SerializerMethodField()
 
     class Meta:
@@ -37,18 +51,47 @@ class ProductListSerializer(serializers.ModelSerializer):
             "name",
             "brand",
             "barcode",
-            "unit",
             "image",
             "category",
             "offer_id",
-            "price",
             "provider_name",
+            "units",
+            "price",
             "available",
         ]
 
-    def get_available(self, obj) -> bool:
+    def _active_unit_prices(self, obj) -> list[OfferUnitPrice]:
+        offer = obj.selected_offer
+        if offer is None:
+            return []
+        return sorted(
+            (up for up in offer.unit_prices.all() if up.is_active and up.product_unit.is_active),
+            key=lambda up: up.price,
+        )
+
+    @extend_schema_field(ProductUnitPriceSerializer(many=True))
+    def get_units(self, obj) -> list[dict]:
         inv = getattr(obj.selected_offer, "inventory", None)
-        return bool(inv and inv.available > 0)
+        available_stock = inv.available if inv else 0
+        return [
+            {
+                "product_unit_id": up.product_unit_id,
+                "sale_unit_id": up.product_unit.sale_unit_id,
+                "name": up.product_unit.sale_unit.name,
+                "factor": up.product_unit.sale_unit.factor,
+                "price": str(up.price),
+                "available": available_stock >= up.product_unit.sale_unit.factor,
+            }
+            for up in self._active_unit_prices(obj)
+        ]
+
+    @extend_schema_field(serializers.CharField(allow_null=True))
+    def get_price(self, obj):
+        unit_prices = self._active_unit_prices(obj)
+        return str(unit_prices[0].price) if unit_prices else None
+
+    def get_available(self, obj) -> bool:
+        return any(u["available"] for u in self.get_units(obj))
 
 
 class ProductDetailSerializer(ProductListSerializer):
@@ -75,16 +118,35 @@ class ProductFilterSerializer(serializers.Serializer):
         return attrs
 
 
+class SaleUnitSerializer(serializers.ModelSerializer):
+    """Cat\u00e1logo global de unidades de venta (solo lectura fuera de Django Admin)."""
+
+    class Meta:
+        model = SaleUnit
+        fields = ["id", "name", "slug", "factor"]
+
+
+class OfferUnitPriceSerializer(serializers.ModelSerializer):
+    """Uso interno/administrativo: el precio de una oferta para una unidad concreta."""
+
+    sale_unit = SaleUnitSerializer(source="product_unit.sale_unit", read_only=True)
+
+    class Meta:
+        model = OfferUnitPrice
+        fields = ["id", "product_unit", "sale_unit", "price", "is_active", "updated_at"]
+
+
 class OfferSerializer(serializers.ModelSerializer):
     """Uso interno/administrativo (p. ej. que el admin compare ofertas de un producto)."""
 
     store = StoreSerializer(read_only=True)
     product_id = serializers.IntegerField(read_only=True)
     stock = serializers.SerializerMethodField()
+    unit_prices = OfferUnitPriceSerializer(many=True, read_only=True)
 
     class Meta:
         model = Offer
-        fields = ["id", "product_id", "store", "supplier_sku", "price", "is_active", "stock", "updated_at"]
+        fields = ["id", "product_id", "store", "supplier_sku", "unit_prices", "is_active", "stock", "updated_at"]
 
     def get_stock(self, obj) -> int:
         inv = getattr(obj, "inventory", None)

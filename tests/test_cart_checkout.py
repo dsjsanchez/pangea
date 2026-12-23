@@ -5,6 +5,7 @@ import pytest
 from django.utils import timezone
 
 from apps.carts.models import Cart
+from apps.catalog.models import OfferUnitPrice
 from apps.inventory.models import Inventory
 from apps.orders.models import Order, Quote
 
@@ -15,6 +16,10 @@ from .flows import add_to_cart, get_quote, place_order
 pytestmark = pytest.mark.django_db
 
 
+def _reprice(offer, new_price):
+    OfferUnitPrice.objects.filter(offer=offer, product_unit=offer.default_unit).update(price=Decimal(new_price))
+
+
 def test_cart_requires_auth(client):
     assert client.get("/api/v1/cart/").status_code == 401
 
@@ -22,12 +27,14 @@ def test_cart_requires_auth(client):
 def test_add_item_merges_lines_and_uses_server_price(user, auth_client):
     offer = factories.make_own_offer(price="10.00", stock=10)
     r = auth_client.post(
-        "/api/v1/cart/items/", {"offer_id": offer.pk, "quantity": 2, "price": "0.01"}, format="json"
+        "/api/v1/cart/items/",
+        {"offer_id": offer.pk, "product_unit_id": offer.default_unit.pk, "quantity": 2, "price": "0.01"},
+        format="json",
     )
     assert r.status_code == 201
     add_to_cart(auth_client, offer, 3)
     cart = auth_client.get("/api/v1/cart/").data
-    assert len(cart["items"]) == 1  # una línea por oferta
+    assert len(cart["items"]) == 1  # una línea por oferta+unidad
     assert cart["items"][0]["quantity"] == 5
     assert cart["items"][0]["unit_price"] == "10.00"
     assert cart["subtotal"] == "50.00"
@@ -38,8 +45,16 @@ def test_cart_validations(auth_client):
     gone = factories.make_own_offer(stock=0)
     assert add_to_cart(auth_client, own, 3).status_code == 409  # stock
     assert add_to_cart(auth_client, gone, 1).status_code == 400  # no disponible
-    assert auth_client.post("/api/v1/cart/items/", {"offer_id": own.pk, "quantity": 0}, format="json").status_code == 400
-    assert auth_client.post("/api/v1/cart/items/", {"offer_id": 999999, "quantity": 1}, format="json").status_code == 400
+    assert auth_client.post(
+        "/api/v1/cart/items/",
+        {"offer_id": own.pk, "product_unit_id": own.default_unit.pk, "quantity": 0},
+        format="json",
+    ).status_code == 400
+    assert auth_client.post(
+        "/api/v1/cart/items/",
+        {"offer_id": 999999, "product_unit_id": own.default_unit.pk, "quantity": 1},
+        format="json",
+    ).status_code == 400
     assert add_to_cart(auth_client, own, 1000).status_code == 400
 
 
@@ -96,8 +111,7 @@ def test_create_order_reserves_stock_and_snapshots(user, auth_client, address):
     assert Cart.objects.get(user=user, is_active=False)  # el carrito se cierra
 
     # Snapshots: cambios posteriores no alteran el pedido
-    offer.price = Decimal("99.00")
-    offer.save()
+    _reprice(offer, "99.00")
     address.city = "Cuenca"
     address.save()
     detail = auth_client.get(f"/api/v1/orders/{r.data['id']}/").data
@@ -150,8 +164,7 @@ def test_price_change_after_quote_returns_conflict_and_new_quote(auth_client, ad
     offer = factories.make_own_offer(price="10.00", stock=5)
     add_to_cart(auth_client, offer, 1)
     q = get_quote(auth_client, address)
-    offer.price = Decimal("11.00")
-    offer.save()
+    _reprice(offer, "11.00")
     r = place_order(auth_client, q.data["id"])
     assert r.status_code == 409 and r.data["code"] == "quote_outdated"
     assert r.data["details"]["quote"]["subtotal"] == "11.00"

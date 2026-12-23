@@ -1,5 +1,7 @@
 from django.contrib import admin
 
+from apps.common.admin import ExportCsvMixin
+
 from .models import Cart, CartItem
 
 
@@ -14,13 +16,14 @@ class CartItemInline(admin.TabularInline):
 
 
 @admin.register(Cart)
-class CartAdmin(admin.ModelAdmin):
+class CartAdmin(ExportCsvMixin, admin.ModelAdmin):
     list_display = ("id", "user", "is_active", "updated_at")
     list_filter = ("is_active",)
     search_fields = ("user__email",)
     list_select_related = ("user",)
     list_per_page = 50
     inlines = [CartItemInline]
+    actions = ["export_as_csv"]
 
     def has_add_permission(self, request):
         return False

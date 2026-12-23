@@ -92,7 +92,8 @@ def test_product_detail_has_description_and_listing_avoids_n_plus_one(client, dj
         factories.make_own_offer(name=f"P{i}", stock=1)
     detail = client.get(f"/api/v1/products/{Product.objects.first().pk}/")
     assert detail.status_code == 200 and "description" in detail.data
-    with django_assert_max_num_queries(4):
+    # +1 por el prefetch de unit_prices (precio por unidad de venta): sigue siendo O(1), no por fila.
+    with django_assert_max_num_queries(5):
         assert client.get("/api/v1/products/?page_size=20").status_code == 200
 
 

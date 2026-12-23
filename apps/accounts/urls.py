@@ -8,7 +8,6 @@ router.register("addresses", views.AddressViewSet, basename="address")
 
 urlpatterns = [
     path("auth/register/", views.RegisterView.as_view(), name="auth-register"),
-    path("auth/register-supplier/", views.RegisterSupplierView.as_view(), name="auth-register-supplier"),
     path("auth/login/", views.LoginView.as_view(), name="auth-login"),
     path("auth/refresh/", views.RefreshView.as_view(), name="auth-refresh"),
     path("auth/logout/", views.LogoutView.as_view(), name="auth-logout"),

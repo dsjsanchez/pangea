@@ -4,10 +4,11 @@ ya que la transferencia real requiere confirmación manual de un administrador e
 Uso (tras `docker compose up --build` y `seed_demo`):
     python scripts/smoke_test.py --url http://localhost:8000 --webhook-secret local-fake-webhook-secret
 
-Registra un proveedor nuevo y publica un producto (queda oculto hasta que un administrador lo cura), luego un
-comprador compra uno de los productos ya curados (sembrados por seed_demo): agrega al carrito, cotiza, crea el
-pedido, cotiza una transferencia (ve las instrucciones bancarias) y además paga con el proveedor simulado para
-demostrar el flujo de webhook de punta a punta. Sale con código != 0 si algo falla.
+Las cuentas de proveedor ya no se autoregistran: las crea un administrador en Django Admin
+(User + Store con owner=user). Para ejercitar el flujo de proveedor (publicar producto oculto
+hasta revisión), pase --supplier-email/--supplier-password de una cuenta ya creada; si se omiten,
+esa parte se salta y solo se valida el flujo de comprador contra el catálogo ya curado por seed_demo.
+Sale con código != 0 si algo falla.
 """
 
 import argparse
@@ -48,28 +49,29 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--url", default="http://localhost:8000")
     ap.add_argument("--webhook-secret", default="local-fake-webhook-secret")
+    ap.add_argument("--supplier-email", help="Cuenta de proveedor ya creada por un administrador (opcional).")
+    ap.add_argument("--supplier-password", help="Contraseña de --supplier-email.")
     args = ap.parse_args()
     base = args.url.rstrip("/")
+    password = f"Sm0ke-{uuid.uuid4().hex}"
 
     expect("health live", call(base, "GET", "/health/live/")[0], 200)
     expect("health ready", call(base, "GET", "/health/ready/")[0], 200)
 
-    # --- Proveedor: se registra y publica un producto (queda oculto hasta que lo revise un administrador) ---
-    supplier_email = f"proveedor-{uuid.uuid4().hex[:8]}@example.com"
-    password = f"Sm0ke-{uuid.uuid4().hex}"
-    status, supplier_reg = call(
-        base, "POST", "/api/v1/auth/register-supplier/",
-        {"email": supplier_email, "password": password, "store_name": f"Tienda {uuid.uuid4().hex[:6]}"},
-    )
-    expect("register supplier", status, 201)
-    supplier_token = supplier_reg["access"]
-    status, new_offer = call(
-        base, "POST", "/api/v1/supplier/products/",
-        {"name": "Producto de prueba", "price": "3.33", "stock": 10}, supplier_token,
-    )
-    expect("supplier creates product", status, 201)
-    status, _ = call(base, "GET", f"/api/v1/products/{new_offer['product_id']}/", token=supplier_token)
-    expect("unreviewed product is hidden from the public catalog", status, 404)
+    # --- Proveedor (opcional): publica un producto que queda oculto hasta que lo revise un administrador ---
+    if args.supplier_email and args.supplier_password:
+        status, login = call(base, "POST", "/api/v1/auth/login/", {"email": args.supplier_email, "password": args.supplier_password})
+        expect("supplier login", status, 200)
+        supplier_token = login["access"]
+        status, new_offer = call(
+            base, "POST", "/api/v1/supplier/products/",
+            {"name": "Producto de prueba", "price": "3.33", "stock": 10}, supplier_token,
+        )
+        expect("supplier creates product", status, 201)
+        status, _ = call(base, "GET", f"/api/v1/products/{new_offer['product_id']}/", token=supplier_token)
+        expect("unreviewed product is hidden from the public catalog", status, 404)
+    else:
+        print("[SKIP] flujo de proveedor: pase --supplier-email/--supplier-password para probarlo.")
 
     # --- Comprador: usa el catálogo ya curado por seed_demo ---
     email = f"smoke-{uuid.uuid4().hex[:8]}@example.com"
@@ -81,10 +83,14 @@ def main():
     expect("catalog list", status, 200)
     product = listing["results"][0]
     expect("product has a single curated price", product["price"] is not None, True)
+    product_unit_id = product["units"][0]["product_unit_id"]
 
     status, addr = call(base, "POST", "/api/v1/addresses/", {"address_line": "Av. Smoke 1", "city": "Quito"}, token)
     expect("create address", status, 201)
-    status, _ = call(base, "POST", "/api/v1/cart/items/", {"offer_id": product["offer_id"], "quantity": 1}, token)
+    status, _ = call(
+        base, "POST", "/api/v1/cart/items/",
+        {"offer_id": product["offer_id"], "product_unit_id": product_unit_id, "quantity": 1}, token,
+    )
     expect("add to cart", status, 201)
     status, quote = call(base, "POST", "/api/v1/checkout/quote/", {"address_id": addr["id"]}, token)
     expect("quote", status, 201)
@@ -102,7 +108,10 @@ def main():
     expect("transfer has no automatic webhook", status, 400)
 
     # Para probar el pago de punta a punta sin un administrador, usamos un segundo pedido con el proveedor simulado.
-    status, _ = call(base, "POST", "/api/v1/cart/items/", {"offer_id": product["offer_id"], "quantity": 1}, token)
+    status, _ = call(
+        base, "POST", "/api/v1/cart/items/",
+        {"offer_id": product["offer_id"], "product_unit_id": product_unit_id, "quantity": 1}, token,
+    )
     expect("add to cart (second order)", status, 201)
     status, quote2 = call(base, "POST", "/api/v1/checkout/quote/", {"address_id": addr["id"]}, token)
     expect("quote (second order)", status, 201)

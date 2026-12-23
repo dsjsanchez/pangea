@@ -12,13 +12,13 @@ from django.db import transaction
 from apps.common.audit import record_audit
 from apps.inventory.services import set_stock
 
-from .models import Category, Offer, Product, Store
-from .services import set_offer_price
+from .models import Category, Offer, Product, ProductUnit, SaleUnit, Store
+from .services import get_default_sale_unit, set_offer_unit_price
 
 MAX_BYTES = 2 * 1024 * 1024
 MAX_ROWS = 5000
 REQUIRED = ("name", "price")
-OPTIONAL = ("sku", "brand", "unit", "category_slug", "stock", "barcode", "description")
+OPTIONAL = ("sku", "brand", "unit_slug", "category_slug", "stock", "barcode", "description")
 SKU_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 
 
@@ -78,6 +78,7 @@ def parse_and_validate(raw: bytes, store: Store) -> tuple[list[dict], CsvReport]
         return [], report
 
     categories = {c.slug: c for c in Category.objects.all()}
+    sale_units = {u.slug: u for u in SaleUnit.objects.filter(is_active=True)}
     rows, seen_skus = [], set()
     for line_no, raw_row in enumerate(reader, start=2):
         if line_no - 1 > MAX_ROWS:
@@ -112,17 +113,25 @@ def parse_and_validate(raw: bytes, store: Store) -> tuple[list[dict], CsvReport]
             category = categories.get(row["category_slug"])
             if category is None:
                 _err(report, line_no, "category_slug", "Categoría inexistente.")
-        for col, limit in (("brand", 120), ("unit", 32), ("barcode", 32)):
+        sale_unit = get_default_sale_unit()
+        if row.get("unit_slug"):
+            sale_unit = sale_units.get(row["unit_slug"])
+            if sale_unit is None:
+                _err(report, line_no, "unit_slug", "Unidad de venta inexistente (el administrador debe crearla primero).")
+        for col, limit in (("brand", 120), ("barcode", 32)):
             if len(row.get(col, "")) > limit:
                 _err(report, line_no, col, f"Máximo {limit} caracteres.")
-        rows.append({**row, "price": price, "stock": stock, "category": category, "line": line_no})
+        rows.append({**row, "price": price, "stock": stock, "category": category, "sale_unit": sale_unit, "line": line_no})
     return rows, report
 
 
 @transaction.atomic
 def import_supplier_products(raw: bytes, store: Store, actor=None) -> CsvReport:
     """Cada fila crea (o actualiza, si trae un sku propio ya usado por este proveedor) un producto
-    provisional + su oferta + stock inicial. No toca ofertas de otros proveedores."""
+    provisional + su oferta + stock inicial. No toca ofertas de otros proveedores.
+
+    El precio se fija para la unidad de venta indicada en ``unit_slug`` (o la unidad por defecto
+    "Unidad" si se omite); las unidades de venta las administra el administrador, no se crean aquí."""
     rows, report = parse_and_validate(raw, store)
     if report.errors:
         return report
@@ -134,28 +143,25 @@ def import_supplier_products(raw: bytes, store: Store, actor=None) -> CsvReport:
             product, created = existing_offer.product, False
             product.name = r["name"]
             product.brand = r.get("brand", "")
-            product.unit = r.get("unit", "")
             product.barcode = r.get("barcode", "")
             product.description = r.get("description", "")
             product.category = r["category"]
             product.save()
             offer = existing_offer
-            set_offer_price(offer, r["price"], source="csv", actor=actor)
         else:
             product = Product.objects.create(
                 name=r["name"],
                 brand=r.get("brand", ""),
-                unit=r.get("unit", ""),
                 barcode=r.get("barcode", ""),
                 description=r.get("description", ""),
                 category=r["category"],
                 internal_sku=_generate_sku(store, r["name"]),
                 is_provisional=True,
             )
-            offer = Offer.objects.create(
-                product=product, store=store, supplier_sku=r.get("sku", ""), price=r["price"]
-            )
+            offer = Offer.objects.create(product=product, store=store, supplier_sku=r.get("sku", ""))
             created = True
+        product_unit, _ = ProductUnit.objects.get_or_create(product=product, sale_unit=r["sale_unit"])
+        set_offer_unit_price(offer, product_unit, r["price"], source="csv", actor=actor)
         set_stock(offer, r["stock"], actor=actor, reason="csv import")
         report.created += int(created)
         report.updated += int(not created)

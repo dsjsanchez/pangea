@@ -1,5 +1,6 @@
 from django.contrib import admin, messages
 
+from apps.common.admin import ExportCsvMixin
 from apps.common.exceptions import DomainError
 
 from . import services
@@ -31,7 +32,7 @@ class HistoryInline(admin.TabularInline):
 
 
 @admin.register(Order)
-class OrderAdmin(admin.ModelAdmin):
+class OrderAdmin(ExportCsvMixin, admin.ModelAdmin):
     list_display = ("id", "user", "status", "total", "currency", "refund_status", "created_at")
     list_filter = ("status", "refund_status")
     search_fields = ("id", "user__email", "shipping_city")
@@ -39,7 +40,7 @@ class OrderAdmin(admin.ModelAdmin):
     list_select_related = ("user",)
     list_per_page = 50
     inlines = [OrderItemInline, HistoryInline]
-    actions = ["cancel_orders", "accept_review", "reject_review"]
+    actions = ["cancel_orders", "accept_review", "reject_review", "export_as_csv"]
 
     def get_readonly_fields(self, request, obj=None):
         return [f.name for f in self.model._meta.fields]  # todo es de solo lectura; los cambios van por acciones
@@ -79,7 +80,7 @@ class OrderAdmin(admin.ModelAdmin):
 
 
 @admin.register(Quote)
-class QuoteAdmin(admin.ModelAdmin):
+class QuoteAdmin(ExportCsvMixin, admin.ModelAdmin):
     list_display = ("id", "user", "total", "expires_at", "consumed_at")
     search_fields = ("id", "user__email")
     list_select_related = ("user",)

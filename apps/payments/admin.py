@@ -1,6 +1,7 @@
 from django.contrib import admin, messages
 from django.utils.html import format_html
 
+from apps.common.admin import ExportCsvMixin
 from apps.common.exceptions import DomainError
 
 from . import services
@@ -31,7 +32,7 @@ class PaymentEventInline(admin.TabularInline):
 
 
 @admin.register(PaymentAttempt)
-class PaymentAttemptAdmin(ReadOnlyAdmin):
+class PaymentAttemptAdmin(ExportCsvMixin, ReadOnlyAdmin):
     list_display = ("reference", "order", "provider", "amount", "currency", "status", "receipt_link", "created_at")
     list_filter = ("status", "provider")
     search_fields = ("reference", "order__id", "order__user__email")
@@ -39,7 +40,7 @@ class PaymentAttemptAdmin(ReadOnlyAdmin):
     list_select_related = ("order",)
     list_per_page = 50
     inlines = [PaymentEventInline]
-    actions = ["confirm_transfer", "reject_transfer", "refund"]
+    actions = ["confirm_transfer", "reject_transfer", "refund", "export_as_csv"]
 
     @admin.display(description="comprobante")
     def receipt_link(self, obj):

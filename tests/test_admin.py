@@ -81,14 +81,17 @@ def test_csv_import_creates_products_prices_and_stock_for_the_chosen_supplier(ad
     assert r.status_code == 200
     assert Offer.objects.filter(store=store).count() == 2
     offer = Offer.objects.get(store=store, supplier_sku="M-1")
-    assert offer.price == 5.50 and offer.inventory.stock_on_hand == 10
+    unit_price = offer.unit_prices.get()
+    assert unit_price.price == 5.50 and offer.inventory.stock_on_hand == 10
     # Reimportar con el mismo sku actualiza precio (con historial) y ajusta stock (con movimiento)
     admin_client.post(
         reverse("admin:catalog_product_import_csv"),
         {"store": store.pk, "file": csv_file("sku,name,price,stock\nM-1,Miel 250 g,6.00,12\n")},
     )
+    unit_price.refresh_from_db()
     offer.refresh_from_db()
-    assert offer.price == 6 and offer.price_history.count() == 1 and offer.inventory.stock_on_hand == 12
+    # 2 entradas: la fijación inicial del precio (csv crea la oferta) + la actualización del reimport.
+    assert unit_price.price == 6 and unit_price.price_history.count() == 2 and offer.inventory.stock_on_hand == 12
     assert StockMovement.objects.filter(inventory__offer=offer).count() == 2
 
 

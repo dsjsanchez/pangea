@@ -4,28 +4,50 @@ from django.db import transaction
 
 from apps.common.audit import record_audit
 
-from .models import Offer, PriceHistory
+from .models import Offer, OfferUnitPrice, PriceHistory, ProductUnit, SaleUnit
+
+DEFAULT_SALE_UNIT_SLUG = "unidad"
 
 
-def set_offer_price(offer: Offer, new_price: Decimal, source: str, actor=None) -> bool:
-    """Actualiza el precio y registra historial solo si cambió. Devuelve True si hubo cambio."""
+def get_default_sale_unit() -> SaleUnit:
+    """Unidad de venta por defecto ("Unidad", factor=1); se autocrea si todavía no existe.
+
+    El catálogo de unidades lo administra el administrador, pero todo producto nuevo nace con
+    esta unidad asignada para que el proveedor pueda fijar un precio de inmediato; el administrador
+    puede luego sumarle otras unidades (ver ProductUnit) durante la revisión."""
+    unit, _ = SaleUnit.objects.get_or_create(
+        slug=DEFAULT_SALE_UNIT_SLUG, defaults={"name": "Unidad", "factor": 1}
+    )
+    return unit
+
+
+def set_offer_unit_price(offer: Offer, product_unit: ProductUnit, new_price: Decimal, source: str, actor=None) -> bool:
+    """Crea o actualiza el precio de la oferta para una unidad de venta. Devuelve True si hubo cambio."""
+    new_price = Decimal(new_price).quantize(Decimal("0.01"))
     with transaction.atomic():
-        locked = Offer.objects.select_for_update().get(pk=offer.pk)
-        new_price = Decimal(new_price).quantize(Decimal("0.01"))
-        if locked.price == new_price:
-            return False
-        PriceHistory.objects.create(offer=locked, old_price=locked.price, new_price=new_price, source=source)
-        locked.price = new_price
-        locked.save(update_fields=["price", "updated_at"])
-    offer.price = new_price
-    record_audit(actor, "offer.price_changed", locked, {"source": source})
-    return True
+        existing = OfferUnitPrice.objects.select_for_update().filter(offer=offer, product_unit=product_unit).first()
+        if existing is None:
+            unit_price = OfferUnitPrice.objects.create(offer=offer, product_unit=product_unit, price=new_price)
+            PriceHistory.objects.create(offer_unit_price=unit_price, old_price=None, new_price=new_price, source=source)
+            changed = True
+        elif existing.price != new_price:
+            PriceHistory.objects.create(
+                offer_unit_price=existing, old_price=existing.price, new_price=new_price, source=source
+            )
+            existing.price = new_price
+            existing.save(update_fields=["price", "updated_at"])
+            changed = True
+        else:
+            changed = False
+    if changed:
+        record_audit(actor, "offer.price_changed", offer, {"source": source, "product_unit_id": product_unit.pk})
+    return changed
 
 
-def log_price_change(offer: Offer, old_price, new_price, source: str, actor=None) -> None:
+def log_price_change(offer_unit_price: OfferUnitPrice, old_price, new_price, source: str, actor=None) -> None:
     """Para cambios ya persistidos por otro camino (p. ej. edición en admin)."""
-    PriceHistory.objects.create(offer=offer, old_price=old_price, new_price=new_price, source=source)
-    record_audit(actor, "offer.price_changed", offer, {"source": source})
+    PriceHistory.objects.create(offer_unit_price=offer_unit_price, old_price=old_price, new_price=new_price, source=source)
+    record_audit(actor, "offer.price_changed", offer_unit_price.offer, {"source": source})
 
 
 @transaction.atomic

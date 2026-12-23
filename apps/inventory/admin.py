@@ -1,6 +1,7 @@
 from django import forms
 from django.contrib import admin
 
+from apps.common.admin import ExportCsvMixin
 from apps.common.exceptions import DomainError
 
 from .models import Inventory, StockMovement
@@ -38,7 +39,7 @@ class StockMovementInline(admin.TabularInline):
 
 
 @admin.register(Inventory)
-class InventoryAdmin(admin.ModelAdmin):
+class InventoryAdmin(ExportCsvMixin, admin.ModelAdmin):
     form = InventoryForm
     list_display = ("offer", "stock_on_hand", "reserved", "available", "updated_at")
     search_fields = ("offer__product__name", "offer__product__internal_sku")
@@ -46,6 +47,7 @@ class InventoryAdmin(admin.ModelAdmin):
     list_select_related = ("offer__product",)
     list_per_page = 50
     inlines = [StockMovementInline]
+    actions = ["export_as_csv"]
 
     def get_fields(self, request, obj=None):
         return ["offer", "stock_on_hand", "reserved", "adjustment", "reason"] if obj else ["offer", "adjustment", "reason"]
@@ -72,7 +74,7 @@ class InventoryAdmin(admin.ModelAdmin):
 
 
 @admin.register(StockMovement)
-class StockMovementAdmin(admin.ModelAdmin):
+class StockMovementAdmin(ExportCsvMixin, admin.ModelAdmin):
     list_display = ("created_at", "inventory", "movement_type", "quantity", "order", "actor")
     list_filter = ("movement_type",)
     search_fields = ("inventory__offer__product__name", "order__id")

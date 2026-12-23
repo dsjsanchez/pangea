@@ -1,4 +1,4 @@
-from django.db.models import F, Q
+from django.db.models import F, Min, Q
 from drf_spectacular.utils import extend_schema
 from rest_framework import mixins, viewsets
 from rest_framework.permissions import AllowAny
@@ -55,6 +55,16 @@ class ProductViewSet(PublicReadOnlyViewSet):
                 selected_offer__store__status="ACTIVE",
             )
             .select_related("category", "selected_offer", "selected_offer__store", "selected_offer__inventory")
+            .prefetch_related("selected_offer__unit_prices__product_unit__sale_unit")
+            .annotate(
+                min_unit_price=Min(
+                    "selected_offer__unit_prices__price",
+                    filter=Q(
+                        selected_offer__unit_prices__is_active=True,
+                        selected_offer__unit_prices__product_unit__is_active=True,
+                    ),
+                )
+            )
         )
         if self.action != "list":
             return qs
@@ -63,9 +73,9 @@ class ProductViewSet(PublicReadOnlyViewSet):
         p = params.validated_data
 
         if p.get("min_price") is not None:
-            qs = qs.filter(selected_offer__price__gte=p["min_price"])
+            qs = qs.filter(min_unit_price__gte=p["min_price"])
         if p.get("max_price") is not None:
-            qs = qs.filter(selected_offer__price__lte=p["max_price"])
+            qs = qs.filter(min_unit_price__lte=p["max_price"])
         if p.get("in_stock"):
             qs = qs.filter(selected_offer__inventory__stock_on_hand__gt=F("selected_offer__inventory__reserved"))
         if "category" in p:
@@ -79,8 +89,8 @@ class ProductViewSet(PublicReadOnlyViewSet):
         ordering = {
             "name": ["name"],
             "-name": ["-name"],
-            "price": ["selected_offer__price"],
-            "-price": ["-selected_offer__price"],
+            "price": ["min_unit_price"],
+            "-price": ["-min_unit_price"],
             "newest": ["-created_at"],
         }[p.get("ordering", "name")]
         return qs.order_by(*ordering, "id")  # id garantiza orden estable

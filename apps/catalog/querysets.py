@@ -1,5 +1,5 @@
 from django.db import models
-from django.db.models import F, Q
+from django.db.models import F
 
 
 class OfferQuerySet(models.QuerySet):
@@ -14,12 +14,3 @@ class OfferQuerySet(models.QuerySet):
     def purchasable(self):
         """Ofertas que un cliente puede comprar ahora mismo (con stock real)."""
         return self.visible().with_available_stock().filter(available_stock__gt=0)
-
-
-def offer_filter_q(*, min_price=None, max_price=None) -> Q:
-    q = Q()
-    if min_price is not None:
-        q &= Q(price__gte=min_price)
-    if max_price is not None:
-        q &= Q(price__lte=max_price)
-    return q

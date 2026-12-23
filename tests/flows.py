@@ -3,8 +3,13 @@ from rest_framework.test import APIClient
 from apps.payments.providers.fake import build_event
 
 
-def add_to_cart(c, offer, qty=1):
-    return c.post("/api/v1/cart/items/", {"offer_id": offer.pk, "quantity": qty}, format="json")
+def add_to_cart(c, offer, qty=1, product_unit=None):
+    product_unit_id = (product_unit or offer.default_unit).pk
+    return c.post(
+        "/api/v1/cart/items/",
+        {"offer_id": offer.pk, "product_unit_id": product_unit_id, "quantity": qty},
+        format="json",
+    )
 
 
 def get_quote(c, address):

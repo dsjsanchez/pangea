@@ -1,5 +1,6 @@
 from django.contrib import admin, messages
 
+from apps.common.admin import ExportCsvMixin
 from apps.common.exceptions import DomainError
 
 from . import services
@@ -7,7 +8,7 @@ from .models import Delivery, DeliveryEvent, DeliveryZone
 
 
 @admin.register(DeliveryZone)
-class DeliveryZoneAdmin(admin.ModelAdmin):
+class DeliveryZoneAdmin(ExportCsvMixin, admin.ModelAdmin):
     list_display = ("name", "city", "fee", "is_active")
     list_filter = ("is_active",)
     search_fields = ("name", "city")
@@ -27,7 +28,7 @@ class DeliveryEventInline(admin.TabularInline):
 
 
 @admin.register(Delivery)
-class DeliveryAdmin(admin.ModelAdmin):
+class DeliveryAdmin(ExportCsvMixin, admin.ModelAdmin):
     list_display = ("id", "order", "status", "courier", "fee", "assigned_at", "delivered_at")
     list_filter = ("status",)
     search_fields = ("order__id", "order__user__email", "courier__email")
@@ -36,7 +37,7 @@ class DeliveryAdmin(admin.ModelAdmin):
     fields = ("order", "status", "courier", "fee", "assigned_at", "picked_up_at", "delivered_at")
     readonly_fields = ("order", "status", "fee", "assigned_at", "picked_up_at", "delivered_at")
     inlines = [DeliveryEventInline]
-    actions = ["mark_picked_up", "mark_delivered", "mark_failed", "mark_cancelled"]
+    actions = ["mark_picked_up", "mark_delivered", "mark_failed", "mark_cancelled", "export_as_csv"]
 
     def has_add_permission(self, request):
         return False

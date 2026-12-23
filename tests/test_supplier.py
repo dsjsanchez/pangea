@@ -13,30 +13,6 @@ pytestmark = pytest.mark.django_db
 PASSWORD = "Str0ng-pass-123"
 
 
-def test_register_supplier_creates_user_store_and_tokens(client):
-    r = client.post(
-        "/api/v1/auth/register-supplier/",
-        {"email": "proveedor@example.com", "password": PASSWORD, "store_name": "Mi Tienda"},
-        format="json",
-    )
-    assert r.status_code == 201
-    assert r.data["store"]["name"] == "Mi Tienda"
-    assert r.data["access"] and r.data["refresh"]
-    user = factories.User.objects.get(email="proveedor@example.com")
-    assert user.store.name == "Mi Tienda"
-
-
-def test_register_supplier_rejects_duplicate_store_name(client):
-    factories.make_store()
-    existing_name = factories.make_store().name
-    r = client.post(
-        "/api/v1/auth/register-supplier/",
-        {"email": "otro@example.com", "password": PASSWORD, "store_name": existing_name},
-        format="json",
-    )
-    assert r.status_code == 400 and "store_name" in r.data["details"]
-
-
 def test_non_supplier_cannot_use_supplier_endpoints(auth_client):
     assert auth_client.get("/api/v1/supplier/me/").status_code == 403
     assert auth_client.get("/api/v1/supplier/products/").status_code == 403
@@ -63,13 +39,19 @@ def test_supplier_creates_lists_and_updates_own_offer(supplier_client):
     assert r.status_code == 201
     offer_id = r.data["id"]
     assert r.data["stock"] == 12 and r.data["is_provisional"] is True and r.data["is_selected"] is False
+    product_unit_id = r.data["unit_prices"][0]["product_unit_id"]
+    assert r.data["unit_prices"][0]["price"] == "8.50"
 
     listing = supplier_client.get("/api/v1/supplier/products/")
     assert listing.data["count"] == 1
 
-    updated = supplier_client.patch(f"/api/v1/supplier/products/{offer_id}/", {"price": "9.00", "stock": 20}, format="json")
-    assert updated.status_code == 200 and updated.data["price"] == "9.00" and updated.data["stock"] == 20
-    assert Offer.objects.get(pk=offer_id).price == 9
+    updated = supplier_client.patch(
+        f"/api/v1/supplier/products/{offer_id}/",
+        {"unit_prices": [{"product_unit": product_unit_id, "price": "9.00"}], "stock": 20},
+        format="json",
+    )
+    assert updated.status_code == 200 and updated.data["unit_prices"][0]["price"] == "9.00" and updated.data["stock"] == 20
+    assert Offer.objects.get(pk=offer_id).unit_prices.get().price == 9
 
 
 def test_supplier_cannot_see_or_edit_another_suppliers_offer():
@@ -127,6 +109,7 @@ def test_admin_can_pick_which_offer_customers_see(admin_client):
     offer_b = factories.make_external_offer(product=offer_a.product, price="4.50")
     product = offer_a.product
     assert product.selected_offer_id is None
+    product_unit = product.product_units.get()  # ambas ofertas comparten la unidad "Unidad" por defecto
 
     url = reverse("admin:catalog_product_change", args=[product.pk])
     assert admin_client.get(url).status_code == 200
@@ -134,6 +117,9 @@ def test_admin_can_pick_which_offer_customers_see(admin_client):
         url,
         {
             "name": product.name, "status": "ACTIVE", "selected_offer": offer_b.pk,
+            "product_units-TOTAL_FORMS": 1, "product_units-INITIAL_FORMS": 1,
+            "product_units-0-id": product_unit.pk, "product_units-0-product": product.pk,
+            "product_units-0-sale_unit": product_unit.sale_unit_id, "product_units-0-is_active": "on",
             "offers-TOTAL_FORMS": 0, "offers-INITIAL_FORMS": 0,
         },
         follow=True,
@@ -148,13 +134,16 @@ def test_admin_can_pick_which_offer_customers_see(admin_client):
 def test_admin_can_merge_duplicate_product_by_reassigning_offer(admin_client):
     canonical = factories.make_own_offer(name="Arroz Diana 1kg", price="1.80").product
     duplicate = factories.make_external_offer(price="1.65")  # otro proveedor creó un producto "duplicado"
+    unit_price = duplicate.unit_prices.get()
 
     url = reverse("admin:catalog_offer_change", args=[duplicate.pk])
     r = admin_client.post(
         url,
         {
-            "product": canonical.pk, "store": duplicate.store_id, "supplier_sku": "", "price": "1.65",
-            "is_active": "on", "price_history-TOTAL_FORMS": 0, "price_history-INITIAL_FORMS": 0,
+            "product": canonical.pk, "store": duplicate.store_id, "supplier_sku": "",
+            "is_active": "on",
+            "unit_prices-TOTAL_FORMS": 1, "unit_prices-INITIAL_FORMS": 1,
+            "unit_prices-0-id": unit_price.pk, "unit_prices-0-offer": duplicate.pk,
         },
         follow=True,
     )

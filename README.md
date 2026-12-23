@@ -134,9 +134,10 @@ scripts/restore_check.sh backups/pangea_XXXX.dump # restaura en una BD temporal 
 
 - **Cliente**: se registra en `/auth/register/`; solo sus recursos y el catálogo público (filtros de propietario
   en cada consulta; IDs ajenos → 404).
-- **Proveedor**: se registra en `/auth/register-supplier/` (crea su `Store`); usa `/api/v1/supplier/*` para publicar
-  y mantener sus propios productos, precios y stock. No ve ni edita ofertas de otros proveedores ni entra a Django
-  Admin.
+- **Proveedor**: no se autoregistra. Un administrador le crea la cuenta y su `Store` desde Django Admin
+  (`/admin/`: crear el `User` en Accounts, luego la `Store` en Catalog con `owner` = ese usuario). Con esas
+  credenciales, el proveedor usa `/api/v1/supplier/*` para publicar y mantener sus propios productos, precios y
+  stock. No ve ni edita ofertas de otros proveedores ni entra a Django Admin.
 - **Operador** (grupo `Operator`) y **Administrador** (grupo `Administrator`): permisos explícitos definidos en
   `setup_roles`, operan desde Django Admin (curaduría de catálogo, pedidos, confirmación de transferencias). El
   superusuario se reserva para mantenimiento.

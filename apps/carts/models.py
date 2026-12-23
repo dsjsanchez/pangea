@@ -20,6 +20,10 @@ class Cart(models.Model):
 class CartItem(models.Model):
     cart = models.ForeignKey(Cart, on_delete=models.CASCADE, related_name="items")
     offer = models.ForeignKey("catalog.Offer", on_delete=models.CASCADE, related_name="cart_items")
+    product_unit = models.ForeignKey(
+        "catalog.ProductUnit", on_delete=models.PROTECT, related_name="cart_items",
+        help_text="Unidad de venta elegida (define el precio y el factor de stock consumido).",
+    )
     quantity = models.PositiveIntegerField()
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -27,6 +31,6 @@ class CartItem(models.Model):
     class Meta:
         ordering = ["id"]
         constraints = [
-            models.UniqueConstraint(fields=["cart", "offer"], name="cartitem_one_line_per_offer"),
+            models.UniqueConstraint(fields=["cart", "offer", "product_unit"], name="cartitem_one_line_per_offer_unit"),
             models.CheckConstraint(condition=Q(quantity__gt=0), name="cartitem_quantity_positive"),
         ]

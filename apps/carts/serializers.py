@@ -7,6 +7,7 @@ from apps.catalog.serializers import StoreSerializer
 
 class CartItemWriteSerializer(serializers.Serializer):
     offer_id = serializers.IntegerField(min_value=1)
+    product_unit_id = serializers.IntegerField(min_value=1)
     quantity = serializers.IntegerField(min_value=1, max_value=10_000)
 
 
@@ -21,13 +22,18 @@ class CartItemSerializer(serializers.Serializer):
     offer_id = serializers.IntegerField(source="offer.id")
     product_id = serializers.IntegerField(source="offer.product_id")
     product_name = serializers.CharField(source="offer.product.name")
-    unit = serializers.CharField(source="offer.product.unit")
+    product_unit_id = serializers.IntegerField(source="item.product_unit_id")
+    unit_name = serializers.CharField(source="item.product_unit.sale_unit.name")
     store = StoreSerializer(source="offer.store")
     quantity = serializers.IntegerField(source="item.quantity")
-    unit_price = serializers.DecimalField(max_digits=12, decimal_places=2)
+    unit_price = serializers.DecimalField(max_digits=12, decimal_places=2, allow_null=True)
     line_total = serializers.DecimalField(max_digits=14, decimal_places=2)
-    available_stock = serializers.IntegerField(source="offer.available_stock")
+    available_stock = serializers.SerializerMethodField()
     issues = serializers.ListField(child=serializers.CharField())
+
+    def get_available_stock(self, line) -> int:
+        factor = line.item.product_unit.sale_unit.factor
+        return max(line.offer.available_stock // factor, 0)
 
 
 class CartSerializer(serializers.Serializer):

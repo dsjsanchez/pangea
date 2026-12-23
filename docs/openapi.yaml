@@ -531,50 +531,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ApiError'
-  /api/v1/auth/register-supplier/:
-    post:
-      operationId: auth_register_supplier_create
-      tags:
-      - auth
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/RegisterSupplierRequest'
-        required: true
-      security:
-      - {}
-      responses:
-        '201':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/RegisterSupplierResponse'
-          description: ''
-        '429':
-          description: Límite de solicitudes excedido
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ApiError'
-        '400':
-          description: Validación fallida
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ApiError'
-        '401':
-          description: No autenticado o credenciales inválidas
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ApiError'
-        '403':
-          description: Sin permiso
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ApiError'
   /api/v1/cart/:
     get:
       operationId: cart_retrieve
@@ -1893,7 +1849,6 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/SupplierOfferRequest'
-        required: true
       security:
       - jwtAuth: []
       responses:
@@ -2194,7 +2149,9 @@ components:
           type: integer
         product_name:
           type: string
-        unit:
+        product_unit_id:
+          type: integer
+        unit_name:
           type: string
         store:
           $ref: '#/components/schemas/Store'
@@ -2204,12 +2161,14 @@ components:
           type: string
           format: decimal
           pattern: ^-?\d{0,10}(?:\.\d{0,2})?$
+          nullable: true
         line_total:
           type: string
           format: decimal
           pattern: ^-?\d{0,12}(?:\.\d{0,2})?$
         available_stock:
           type: integer
+          readOnly: true
         issues:
           type: array
           items:
@@ -2222,14 +2181,18 @@ components:
       - offer_id
       - product_id
       - product_name
+      - product_unit_id
       - quantity
       - store
-      - unit
+      - unit_name
       - unit_price
     CartItemWriteRequest:
       type: object
       properties:
         offer_id:
+          type: integer
+          minimum: 1
+        product_unit_id:
           type: integer
           minimum: 1
         quantity:
@@ -2238,6 +2201,7 @@ components:
           minimum: 1
       required:
       - offer_id
+      - product_unit_id
       - quantity
     Category:
       type: object
@@ -2543,7 +2507,14 @@ components:
           maxLength: 120
         unit:
           type: string
+          description: Nombre de la unidad de venta (snapshot).
           maxLength: 32
+        unit_factor:
+          type: integer
+          maximum: 2147483647
+          minimum: 0
+          description: Equivalencia en unidades base de inventario consumidas por
+            unidad vendida (snapshot).
         quantity:
           type: integer
           maximum: 2147483647
@@ -2788,13 +2759,14 @@ components:
           minimum: 1
     PatchedSupplierOfferUpdateRequest:
       type: object
-      description: El proveedor solo puede tocar precio, stock y si su oferta está
-        activa (no el nombre del producto).
+      description: |-
+        El proveedor solo puede tocar precios por unidad, stock y si su oferta está activa
+        (no el nombre del producto ni qué unidades están habilitadas).
       properties:
-        price:
-          type: string
-          format: decimal
-          pattern: ^-?\d{0,10}(?:\.\d{0,2})?$
+        unit_prices:
+          type: array
+          items:
+            $ref: '#/components/schemas/SupplierUnitPriceInputRequest'
         stock:
           type: integer
           minimum: 0
@@ -2894,8 +2866,9 @@ components:
         * `REFUNDED` - Devuelto
     ProductDetail:
       type: object
-      description: 'Catálogo público: un único precio/proveedor por producto (el que
-        eligió el administrador).'
+      description: |-
+        Catálogo público: un único proveedor por producto (el que eligió el administrador),
+        que puede vender en varias unidades de venta, cada una con su propio precio.
       properties:
         id:
           type: integer
@@ -2909,10 +2882,6 @@ components:
         barcode:
           type: string
           maxLength: 32
-        unit:
-          type: string
-          description: 'Ej.: unidad, kg, 500 g'
-          maxLength: 32
         image:
           type: string
           format: uri
@@ -2924,14 +2893,19 @@ components:
         offer_id:
           type: integer
           readOnly: true
-        price:
-          type: string
-          format: decimal
-          pattern: ^-?\d{0,10}(?:\.\d{0,2})?$
-          readOnly: true
         provider_name:
           type: string
           readOnly: true
+        units:
+          type: array
+          items:
+            $ref: '#/components/schemas/ProductUnitPrice'
+          readOnly: true
+        price:
+          type: string
+          nullable: true
+          readOnly: true
+          description: Precio de la unidad más barata (referencia/orden).
         available:
           type: boolean
           readOnly: true
@@ -2945,10 +2919,12 @@ components:
       - offer_id
       - price
       - provider_name
+      - units
     ProductList:
       type: object
-      description: 'Catálogo público: un único precio/proveedor por producto (el que
-        eligió el administrador).'
+      description: |-
+        Catálogo público: un único proveedor por producto (el que eligió el administrador),
+        que puede vender en varias unidades de venta, cada una con su propio precio.
       properties:
         id:
           type: integer
@@ -2962,10 +2938,6 @@ components:
         barcode:
           type: string
           maxLength: 32
-        unit:
-          type: string
-          description: 'Ej.: unidad, kg, 500 g'
-          maxLength: 32
         image:
           type: string
           format: uri
@@ -2977,14 +2949,19 @@ components:
         offer_id:
           type: integer
           readOnly: true
-        price:
-          type: string
-          format: decimal
-          pattern: ^-?\d{0,10}(?:\.\d{0,2})?$
-          readOnly: true
         provider_name:
           type: string
           readOnly: true
+        units:
+          type: array
+          items:
+            $ref: '#/components/schemas/ProductUnitPrice'
+          readOnly: true
+        price:
+          type: string
+          nullable: true
+          readOnly: true
+          description: Precio de la unidad más barata (referencia/orden).
         available:
           type: boolean
           readOnly: true
@@ -2996,6 +2973,33 @@ components:
       - offer_id
       - price
       - provider_name
+      - units
+    ProductUnitPrice:
+      type: object
+      description: Una unidad de venta disponible para el producto, con el precio
+        que fijó el proveedor curado.
+      properties:
+        product_unit_id:
+          type: integer
+        sale_unit_id:
+          type: integer
+        name:
+          type: string
+        factor:
+          type: integer
+        price:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,10}(?:\.\d{0,2})?$
+        available:
+          type: boolean
+      required:
+      - available
+      - factor
+      - name
+      - price
+      - product_unit_id
+      - sale_unit_id
     Quote:
       type: object
       properties:
@@ -3109,53 +3113,6 @@ components:
       - access
       - refresh
       - user
-    RegisterSupplierRequest:
-      type: object
-      properties:
-        email:
-          type: string
-          format: email
-          minLength: 1
-          maxLength: 254
-        password:
-          type: string
-          writeOnly: true
-          minLength: 1
-        first_name:
-          type: string
-          maxLength: 100
-        last_name:
-          type: string
-          maxLength: 100
-        phone:
-          type: string
-          maxLength: 32
-        store_name:
-          type: string
-          minLength: 1
-          maxLength: 120
-      required:
-      - email
-      - password
-      - store_name
-    RegisterSupplierResponse:
-      type: object
-      properties:
-        user:
-          $ref: '#/components/schemas/User'
-        store:
-          type: object
-          additionalProperties: {}
-          readOnly: true
-        refresh:
-          type: string
-        access:
-          type: string
-      required:
-      - access
-      - refresh
-      - store
-      - user
     Store:
       type: object
       properties:
@@ -3175,8 +3132,8 @@ components:
       - slug
     SupplierOffer:
       type: object
-      description: Una fila = un producto propio del proveedor con su precio y su
-        stock.
+      description: Una fila = un producto propio del proveedor; puede venderse en
+        varias unidades (ver unit_prices).
       properties:
         id:
           type: integer
@@ -3190,9 +3147,6 @@ components:
         brand:
           type: string
           readOnly: true
-        unit:
-          type: string
-          readOnly: true
         barcode:
           type: string
           readOnly: true
@@ -3203,10 +3157,11 @@ components:
           type: string
           description: Código interno del proveedor (informativo).
           maxLength: 100
-        price:
-          type: string
-          format: decimal
-          pattern: ^-?\d{0,10}(?:\.\d{0,2})?$
+        unit_prices:
+          type: array
+          items:
+            $ref: '#/components/schemas/SupplierUnitPrice'
+          readOnly: true
         stock:
           type: integer
           readOnly: true
@@ -3232,15 +3187,17 @@ components:
       - is_provisional
       - is_selected
       - name
-      - price
       - product_id
       - stock
-      - unit
+      - unit_prices
       - updated_at
     SupplierOfferCreateRequest:
       type: object
-      description: Crea el producto (provisional) + la oferta + el stock inicial,
-        todo bajo la tienda del proveedor.
+      description: |-
+        Crea el producto (provisional) + la oferta + el stock inicial, todo bajo la tienda del proveedor.
+
+        El precio dado se fija para la unidad de venta por defecto ("Unidad"); el administrador puede
+        habilitarle otras unidades de venta al producto durante la revisión.
       properties:
         name:
           type: string
@@ -3249,9 +3206,6 @@ components:
         brand:
           type: string
           maxLength: 120
-        unit:
-          type: string
-          maxLength: 32
         barcode:
           type: string
           maxLength: 32
@@ -3280,22 +3234,16 @@ components:
       - price
     SupplierOfferRequest:
       type: object
-      description: Una fila = un producto propio del proveedor con su precio y su
-        stock.
+      description: Una fila = un producto propio del proveedor; puede venderse en
+        varias unidades (ver unit_prices).
       properties:
         supplier_sku:
           type: string
           description: Código interno del proveedor (informativo).
           maxLength: 100
-        price:
-          type: string
-          format: decimal
-          pattern: ^-?\d{0,10}(?:\.\d{0,2})?$
         is_active:
           type: boolean
           description: El proveedor puede pausar su oferta sin borrarla.
-      required:
-      - price
     SupplierStore:
       type: object
       properties:
@@ -3331,6 +3279,47 @@ components:
       description: |-
         * `ACTIVE` - Activo
         * `INACTIVE` - Inactivo
+    SupplierUnitPrice:
+      type: object
+      description: |-
+        Una unidad de venta habilitada por el administrador para el producto, con el precio
+        (si ya lo fijó este proveedor) o null si todavía no lo ha hecho.
+      properties:
+        product_unit_id:
+          type: integer
+        sale_unit_id:
+          type: integer
+        name:
+          type: string
+        factor:
+          type: integer
+        price:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,10}(?:\.\d{0,2})?$
+          nullable: true
+        is_active:
+          type: boolean
+      required:
+      - factor
+      - is_active
+      - name
+      - price
+      - product_unit_id
+      - sale_unit_id
+    SupplierUnitPriceInputRequest:
+      type: object
+      properties:
+        product_unit:
+          type: integer
+          minimum: 1
+        price:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,10}(?:\.\d{0,2})?$
+      required:
+      - price
+      - product_unit
     TokenObtainPair:
       type: object
       properties:

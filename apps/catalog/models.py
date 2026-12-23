@@ -59,7 +59,6 @@ class Product(models.Model):
     description = models.TextField(blank=True)
     internal_sku = models.CharField(max_length=64, unique=True)
     barcode = models.CharField(max_length=32, blank=True, db_index=True)
-    unit = models.CharField(max_length=32, blank=True, help_text="Ej.: unidad, kg, 500 g")
     image = models.ImageField(upload_to="products/", blank=True)
     status = models.CharField(max_length=10, choices=Status.choices, default=Status.ACTIVE)
     category = models.ForeignKey(Category, null=True, blank=True, on_delete=models.SET_NULL, related_name="products")
@@ -95,12 +94,12 @@ class Product(models.Model):
 
 
 class Offer(models.Model):
-    """La oferta de UN proveedor sobre UN producto: su precio y su inventario."""
+    """La oferta de UN proveedor sobre UN producto: su inventario y, por cada unidad de venta
+    habilitada para el producto (ver ProductUnit), su propio precio (ver OfferUnitPrice)."""
 
     product = models.ForeignKey(Product, on_delete=models.CASCADE, related_name="offers")
     store = models.ForeignKey(Store, on_delete=models.CASCADE, related_name="offers")
     supplier_sku = models.CharField(max_length=100, blank=True, help_text="Código interno del proveedor (informativo).")
-    price = models.DecimalField(max_digits=12, decimal_places=2, validators=[MinValueValidator(0)])
     is_active = models.BooleanField(default=True, help_text="El proveedor puede pausar su oferta sin borrarla.")
     updated_at = models.DateTimeField(auto_now=True)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -111,7 +110,6 @@ class Offer(models.Model):
         ordering = ["id"]
         constraints = [
             models.UniqueConstraint(fields=["store", "product"], name="offer_store_product_unique"),
-            models.CheckConstraint(condition=Q(price__gte=0), name="offer_price_non_negative"),
         ]
         indexes = [
             models.Index(fields=["product", "store"]),
@@ -121,9 +119,78 @@ class Offer(models.Model):
     def __str__(self):
         return f"{self.product_id}@{self.store_id}"
 
+    @property
+    def cheapest_unit_price(self):
+        """La unidad activa más barata de esta oferta, o None si no tiene ninguna fijada."""
+        return (
+            self.unit_prices.filter(is_active=True, product_unit__is_active=True)
+            .select_related("product_unit__sale_unit")
+            .order_by("price")
+            .first()
+        )
+
+
+class SaleUnit(models.Model):
+    """Catálogo global de unidades de venta (p. ej. 'Quintal (100 lb)', 'Caja (12 u)').
+    Solo el administrador las crea/edita desde Django Admin; los proveedores eligen entre
+    las que el administrador ya asignó a cada producto (ver ProductUnit)."""
+
+    name = models.CharField(max_length=60, unique=True)
+    slug = models.SlugField(max_length=60, unique=True)
+    factor = models.PositiveIntegerField(
+        default=1,
+        validators=[MinValueValidator(1)],
+        help_text="Equivalencia en unidades base de inventario (ej.: si la base es 'libra', Quintal = 100).",
+    )
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        ordering = ["name"]
+
+    def __str__(self):
+        return self.name
+
+
+class ProductUnit(models.Model):
+    """Qué unidades de venta están habilitadas para un producto. Las asigna el administrador;
+    cada proveedor fija su propio precio para cada una (ver OfferUnitPrice)."""
+
+    product = models.ForeignKey(Product, on_delete=models.CASCADE, related_name="product_units")
+    sale_unit = models.ForeignKey(SaleUnit, on_delete=models.PROTECT, related_name="product_units")
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["sale_unit__name"]
+        constraints = [models.UniqueConstraint(fields=["product", "sale_unit"], name="product_unit_unique")]
+
+    def __str__(self):
+        return f"{self.product} · {self.sale_unit}"
+
+
+class OfferUnitPrice(models.Model):
+    """El precio que UN proveedor fija para UNA de las unidades de venta habilitadas de su oferta."""
+
+    offer = models.ForeignKey(Offer, on_delete=models.CASCADE, related_name="unit_prices")
+    product_unit = models.ForeignKey(ProductUnit, on_delete=models.PROTECT, related_name="offer_prices")
+    price = models.DecimalField(max_digits=12, decimal_places=2, validators=[MinValueValidator(0)])
+    is_active = models.BooleanField(default=True, help_text="El proveedor puede pausar el precio de esta unidad.")
+    updated_at = models.DateTimeField(auto_now=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["product_unit__sale_unit__name"]
+        constraints = [
+            models.UniqueConstraint(fields=["offer", "product_unit"], name="offer_unit_price_unique"),
+            models.CheckConstraint(condition=Q(price__gte=0), name="offer_unit_price_non_negative"),
+        ]
+
+    def __str__(self):
+        return f"{self.offer} · {self.product_unit.sale_unit.name} = {self.price}"
+
 
 class PriceHistory(models.Model):
-    offer = models.ForeignKey(Offer, on_delete=models.CASCADE, related_name="price_history")
+    offer_unit_price = models.ForeignKey(OfferUnitPrice, on_delete=models.CASCADE, related_name="price_history")
     old_price = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
     new_price = models.DecimalField(max_digits=12, decimal_places=2)
     source = models.CharField(max_length=64)
@@ -132,4 +199,4 @@ class PriceHistory(models.Model):
     class Meta:
         ordering = ["-changed_at", "-id"]
         verbose_name_plural = "price history"
-        indexes = [models.Index(fields=["offer", "-changed_at"])]
+        indexes = [models.Index(fields=["offer_unit_price", "-changed_at"])]

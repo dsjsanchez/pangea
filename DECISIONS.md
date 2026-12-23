@@ -11,10 +11,11 @@ Registro de decisiones tomadas durante la construcción del MVP y de lo que **no
 
 ## 1. Modelo de negocio actual
 
-- **Proveedor**: usuario que se registra en `POST /auth/register-supplier/` (crea su `Store`). Publica sus propios
-  productos vía `POST /supplier/products/` (uno por uno) o CSV (`POST /supplier/products/import-csv/`, hasta 5000
-  filas). Mantiene su propio precio y stock (`PATCH /supplier/products/{id}/`). No ve ni edita ofertas de otros
-  proveedores; no tiene acceso a Django Admin.
+- **Proveedor**: no se autoregistra (`POST /auth/register-supplier/` fue retirado el 2026-12-20). Un administrador
+  crea su `User` y su `Store` (con `owner` = ese usuario) desde Django Admin. Con esas credenciales, el proveedor
+  publica sus propios productos vía `POST /supplier/products/` (uno por uno) o CSV
+  (`POST /supplier/products/import-csv/`, hasta 5000 filas). Mantiene su propio precio y stock
+  (`PATCH /supplier/products/{id}/`). No ve ni edita ofertas de otros proveedores; no tiene acceso a Django Admin.
 - **Administrador**: opera desde Django Admin. Cuando varios proveedores publican "el mismo" producto, ve todas
   sus ofertas (precio, proveedor, stock) en el detalle del `Product` y elige cuál es `selected_offer` — la única
   que verá el cliente. También puede **fusionar duplicados**: si dos proveedores crearon productos distintos para
@@ -56,7 +57,7 @@ Registro de decisiones tomadas durante la construcción del MVP y de lo que **no
 - Búsqueda de catálogo: `ILIKE` sobre `UPPER(name)`/`UPPER(brand)` con índices GIN trigram (`pg_trgm`, creado en la migración 0001 de `catalog`; requiere rol con permiso de crear extensiones).
 - Productos nuevos de un proveedor nacen como `is_provisional=True`; **no se fusionan automáticamente por nombre** (ver fusión manual arriba).
 - Seguridad: throttling por alcance (login, registro, reset, checkout, pagos, webhook), validación de archivos CSV (2 MB, 5 000 filas, UTF-8, columnas conocidas) y de comprobantes de transferencia (5 MB, solo pdf/jpg/jpeg/png), logs JSON con `request_id`/`order_id` y sin tokens, payload de eventos de pago con *allowlist* (nunca PAN/CVV/datos bancarios del cliente).
-- El registro con un email ya existente responde 400 (revela existencia de la cuenta); se mitiga con throttling. Se puede cambiar a respuesta neutra + correo si el negocio lo prefiere. Aplica igual a `/auth/register-supplier/`.
+- El registro con un email ya existente responde 400 (revela existencia de la cuenta); se mitiga con throttling. Se puede cambiar a respuesta neutra + correo si el negocio lo prefiere.
 
 ## 5. Limitaciones conocidas
 

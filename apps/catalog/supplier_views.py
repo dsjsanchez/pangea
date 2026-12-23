@@ -11,9 +11,9 @@ from apps.common.exceptions import DomainError
 from apps.inventory.services import set_stock
 
 from . import csv_import
-from .models import Category, Offer, Product
+from .models import Category, Offer, Product, ProductUnit
 from .permissions import IsSupplier
-from .services import set_offer_price
+from .services import get_default_sale_unit, set_offer_unit_price
 from .supplier_serializers import (
     SupplierOfferCreateSerializer,
     SupplierOfferSerializer,
@@ -60,6 +60,7 @@ class SupplierOfferViewSet(
         return (
             Offer.objects.filter(store=self.request.user.store)
             .select_related("product", "product__category", "inventory")
+            .prefetch_related("unit_prices", "product__product_units__sale_unit")
             .order_by("-updated_at")
         )
 
@@ -73,16 +74,15 @@ class SupplierOfferViewSet(
         product = Product.objects.create(
             name=d["name"],
             brand=d.get("brand", ""),
-            unit=d.get("unit", ""),
             barcode=d.get("barcode", ""),
             description=d.get("description", ""),
             category=category,
             internal_sku=_generate_sku(store, d["name"]),
             is_provisional=True,
         )
-        offer = Offer.objects.create(
-            product=product, store=store, supplier_sku=d.get("supplier_sku", ""), price=d["price"]
-        )
+        offer = Offer.objects.create(product=product, store=store, supplier_sku=d.get("supplier_sku", ""))
+        product_unit = ProductUnit.objects.create(product=product, sale_unit=get_default_sale_unit())
+        set_offer_unit_price(offer, product_unit, d["price"], source="supplier", actor=request.user)
         set_stock(offer, d["stock"], actor=request.user, reason="supplier create")
         offer = self.get_queryset().get(pk=offer.pk)
         return Response(SupplierOfferSerializer(offer).data, status=status.HTTP_201_CREATED)
@@ -93,8 +93,15 @@ class SupplierOfferViewSet(
         serializer = SupplierOfferUpdateSerializer(data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
         d = serializer.validated_data
-        if "price" in d:
-            set_offer_price(offer, d["price"], source="supplier", actor=request.user)
+        for item in d.get("unit_prices", []):
+            product_unit = ProductUnit.objects.filter(
+                pk=item["product_unit"], product=offer.product, is_active=True
+            ).first()
+            if product_unit is None:
+                raise DomainError(
+                    "Esa unidad de venta no está habilitada para este producto.", code="invalid_product_unit"
+                )
+            set_offer_unit_price(offer, product_unit, item["price"], source="supplier", actor=request.user)
         if "stock" in d:
             set_stock(offer, d["stock"], actor=request.user, reason="supplier update")
         if "is_active" in d:
@@ -103,7 +110,7 @@ class SupplierOfferViewSet(
             if not offer.is_active and offer.product.selected_offer_id == offer.pk:
                 offer.product.selected_offer = None
                 offer.product.save(update_fields=["selected_offer", "updated_at"])
-        offer.refresh_from_db()
+        offer = self.get_queryset().get(pk=offer.pk)
         return Response(SupplierOfferSerializer(offer).data)
 
     def update(self, request, *args, **kwargs):
