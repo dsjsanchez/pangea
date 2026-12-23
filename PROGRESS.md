@@ -122,11 +122,27 @@ Puntos clave de código tras el pivote:
   webhooks, instrucciones bancarias desde `settings.BANK_TRANSFER_*`).
 - `apps/payments/services.py`: `upload_receipt()`, `confirm_transfer()`
   (reutiliza el pipeline existente `process_event("transfer", event)`).
-- `apps/accounts`: `RegisterSupplierSerializer`/`register_supplier()` en
-  `POST /api/v1/auth/register-supplier/`.
+- **(2026-12-20, revertido)** El autoregistro de proveedor
+  (`/auth/register-supplier/`) fue **eliminado**. Los proveedores ya NO se
+  autoregistran: un administrador crea el `User` y la `Store` (con
+  `owner`=ese user) desde Django Admin. Ver `apps/accounts/views.py` (ya no
+  existe `RegisterSupplierView`).
+- **(2026-12-21) Modelo de precio por unidad de venta, admin-managed:**
+  `apps/catalog/models.py` tiene `SaleUnit` (catálogo global de unidades,
+  ej. "Quintal (100 lb)" factor=100; **solo el admin** las crea/edita),
+  `ProductUnit` (qué unidades están habilitadas por producto — **lo asigna
+  el admin**) y `OfferUnitPrice` (el precio que **cada proveedor** fija por
+  cada unidad habilitada de su oferta). `Product.unit` (texto libre) y
+  `Offer.price` (precio único) fueron **eliminados**; un mismo producto
+  puede tener varios precios, uno por unidad. El stock sigue siendo uno
+  solo por `Offer` en "unidades base"; comprar 1 unidad con factor F
+  consume F unidades base (conversión automática, sin fraccionar stock por
+  separado). Carrito/orders ahora llevan `product_unit` además de `offer`.
+  Ver `/memories/repo/environment.md` para el resumen técnico corto.
 - `apps/common/management/commands/seed_demo.py`: crea 2 proveedores con
   productos solapados para demostrar curación admin (auto-selecciona el más
-  barato).
+  barato), y a "Arroz Diana" le da 2 unidades de venta con precios
+  distintos del mismo proveedor (demo del modelo multi-unidad).
 
 ## Próximos pasos sugeridos (ninguno urgente, a decisión del usuario)
 
@@ -164,21 +180,41 @@ Zustand + React Router + `vite-plugin-pwa`.
   comprobante), reutilizando el backend tal cual (sin lógica de negocio
   duplicada en el cliente).
 - Vista de proveedor (`/proveedor/precios`): pantalla móvil independiente,
-  con barra de progreso de "productos actualizados hoy", tarjetas de
-  precio editable y botón fijo inferior "Guardar precios", consumiendo
+  con barra de progreso de "productos actualizados hoy", tarjetas con **una
+  fila de precio editable por cada unidad de venta habilitada** (modelo
+  multi-unidad), botón fijo inferior "Guardar precios", consumiendo
   `/api/v1/supplier/products/`.
+- Catálogo: el selector de "unidad de venta" por producto es un dropdown
+  real (no decorativo): cambiarlo cambia el precio y el subtotal mostrados.
+- Ya no existe `/registro-proveedor` ni link en el login (los proveedores
+  los crea el admin, ver arriba).
 - Paleta verde oscuro/lavanda/blanco/gris, tipografía Fraunces (serif,
   títulos) + Inter (sans, contenido), bordes redondeados y sombras sutiles.
 - Verificado: `npm run build` (tsc + vite build) y `npm run lint` pasan
-  sin errores; `npm run dev` levanta correctamente en `localhost:5173`
-  (proxy a `localhost:8000` para `/api/v1`). CORS para ese puerto ya
-  estaba habilitado en `config/settings/local.py`, no se tocó el backend.
-- **No probado end-to-end contra el backend real** en esta sesión (no se
-  levantó el stack Docker). Pendiente: correr `docker compose up` y
-  verificar visualmente los flujos completos (login, catálogo, carrito,
-  checkout, pago, vista de proveedor).
+  sin errores. **Probado end-to-end en vivo** contra `docker compose up`
+  (volumen reseteado tras el cambio de modelo), incluyendo login, catálogo
+  con 2 unidades/precios distintos para "Arroz Diana", y proxy de Vite a
+  `localhost:8000`.
 - Nota de entorno: instalar/compilar el frontend desde WSL requiere invocar
   `npm` a través de `cmd.exe` (ver `/memories/repo/environment.md` para el
-  comando exacto y un problema ya resuelto de `npm create vite` sobrescribiendo
-  archivos).
+  comando exacto y problemas ya resueltos: `npm create vite` sobrescribiendo
+  archivos, y nunca enviar "yes" suelto a una terminal persistente).
+
+## Cómo levantar el proyecto (resumen rápido)
+
+```bash
+# Backend (Django + Postgres + Redis + Celery), desde la raíz del repo:
+docker.exe compose up -d --build
+
+# Frontend (Vite dev server), desde frontend/:
+cd frontend
+cmd.exe /c "npm run dev"   # necesario por el entorno WSL, ver environment.md
+```
+
+Backend: http://localhost:8000 (admin en `/admin/`). Frontend: imprime su
+puerto al arrancar (5173 o el siguiente libre). Si la BD está vacía,
+sembrar datos demo: `docker.exe compose exec web python manage.py seed_demo`.
+Credenciales demo quedan documentadas en la salida de ese comando (se
+generan al azar); para fijarlas manualmente usar `set_password` vía
+`docker.exe compose exec web python manage.py shell`.
 
