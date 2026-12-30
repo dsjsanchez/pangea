@@ -11,6 +11,7 @@ import { useMarkets } from "@/features/catalog/hooks";
 import { useMarketStore } from "@/stores/market-store";
 import { LoadingState, EmptyState, ErrorState } from "@/components/feedback/states";
 import { formatMoney, cn } from "@/lib/utils";
+import { createUuid } from "@/lib/uuid";
 
 export default function CheckoutPage() {
   const navigate = useNavigate();
@@ -29,7 +30,7 @@ export default function CheckoutPage() {
   const [newPoint, setNewPoint] = useState<DeliveryPoint | null>(null);
   const [editPoint, setEditPoint] = useState<DeliveryPoint | null>(null);
   const [editingLocation, setEditingLocation] = useState(false);
-  const [idempotencyKey] = useState(() => crypto.randomUUID());
+  const [idempotencyKey] = useState(() => createUuid());
 
   const addresses = addressesQuery.data ?? [];
   const selectedAddress = addresses.find((address) => address.id === selectedAddressId);

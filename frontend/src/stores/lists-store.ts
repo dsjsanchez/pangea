@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
+import { createUuid } from "@/lib/uuid";
 
 /**
  * Listas de compra locales (borrador antes de confirmar el carrito del backend).
@@ -37,7 +38,7 @@ interface ListsState {
 }
 
 function freshList(name: string): DraftList {
-  return { id: crypto.randomUUID(), name, items: [] };
+  return { id: createUuid(), name, items: [] };
 }
 
 export const useListsStore = create<ListsState>()(

@@ -295,6 +295,20 @@ Estado visto en capturas del usuario (2026-12-29):
      variables y documentación.
    - Pruebas: `tests/test_delivery.py` y `tests/test_concurrency.py`.
 
+### Corrección de pantalla en blanco por HTTP (2026-12-30)
+
+- La captura del despliegue por IP y HTTP mostró
+  `crypto.randomUUID is not a function` al inicializar las listas.
+- Se agregó `frontend/src/lib/uuid.ts`: usa `randomUUID` cuando está disponible
+  y, en HTTP, genera UUID v4 con `crypto.getRandomValues` (sin `Math.random`).
+  Se reutiliza en listas, notificaciones y clave de idempotencia del checkout.
+  No cambia las listas ya guardadas.
+- Pruebas de regresión: `frontend/tests/uuid.test.mjs`, ejecutables desde
+  `frontend` con `node --test tests/uuid.test.mjs`.
+- Producción debe usar HTTPS; esta compatibilidad no reemplaza TLS.
+- Validación pendiente: el sandbox bloqueó la lectura de la configuración de
+  Docker, por lo que no se pudo ejecutar el build ni las pruebas en Docker.
+
 Detalle conocido sin resolver: si Google Maps falla al cargar en
 `DeliveryMap.tsx`, hay que recargar la página para reintentar. El bundle del
 frontend supera 500 KB (advertencia de Vite, no error).
