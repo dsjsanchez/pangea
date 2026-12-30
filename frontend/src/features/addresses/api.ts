@@ -16,4 +16,6 @@ export type AddressInput = Omit<Address, "id" | "created_at" | "updated_at">;
 export const addressesApi = {
   list: () => apiClient.get<Address[] | { results: Address[] }>("/addresses/").then((r) => r.data),
   create: (input: Partial<AddressInput>) => apiClient.post<Address>("/addresses/", input).then((r) => r.data),
+  update: (id: number, input: Partial<AddressInput>) =>
+    apiClient.patch<Address>(`/addresses/${id}/`, input).then((r) => r.data),
 };

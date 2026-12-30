@@ -11,6 +11,14 @@ export interface Store {
   slug: string;
 }
 
+export interface Market {
+  id: number;
+  name: string;
+  slug: string;
+  latitude: string | null;
+  longitude: string | null;
+}
+
 export interface CategoryRef {
   id: number;
   name: string;
@@ -37,6 +45,7 @@ export interface Product {
   barcode: string;
   image: string | null;
   category: CategoryRef | null;
+  market_id: number;
   offer_id: number | null;
   units: ProductUnitPrice[];
   price: string | null;
@@ -53,6 +62,7 @@ export interface Paginated<T> {
 }
 
 export interface ProductFilters {
+  market: string;
   search?: string;
   category?: string;
   min_price?: string;

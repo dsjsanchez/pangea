@@ -1,11 +1,43 @@
 from django.conf import settings
 from django.contrib.postgres.indexes import GinIndex, OpClass
-from django.core.validators import MinValueValidator
+from django.core.exceptions import ValidationError
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 from django.db.models import Q
 from django.db.models.functions import Upper
 
 from .querysets import OfferQuerySet
+
+
+class Market(models.Model):
+    name = models.CharField(max_length=120, unique=True)
+    slug = models.SlugField(max_length=120, unique=True)
+    is_active = models.BooleanField(default=True)
+    latitude = models.DecimalField(
+        "Latitud", max_digits=9, decimal_places=6, null=True, blank=True,
+        validators=[MinValueValidator(-90), MaxValueValidator(90)],
+    )
+    longitude = models.DecimalField(
+        "Longitud", max_digits=9, decimal_places=6, null=True, blank=True,
+        validators=[MinValueValidator(-180), MaxValueValidator(180)],
+    )
+
+    class Meta:
+        ordering = ["name"]
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(latitude__isnull=True, longitude__isnull=True)
+                | Q(latitude__isnull=False, longitude__isnull=False),
+                name="market_coordinates_both_or_none",
+            ),
+        ]
+
+    def clean(self):
+        if (self.latitude is None) != (self.longitude is None):
+            raise ValidationError("La latitud y longitud deben indicarse juntas.")
+
+    def __str__(self):
+        return self.name
 
 
 class Store(models.Model):
@@ -21,6 +53,7 @@ class Store(models.Model):
     )
     name = models.CharField(max_length=120, unique=True)
     slug = models.SlugField(max_length=120, unique=True)
+    market = models.ForeignKey(Market, on_delete=models.PROTECT, related_name="stores")
     status = models.CharField(max_length=10, choices=Status.choices, default=Status.ACTIVE)
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -45,14 +78,37 @@ class Category(models.Model):
         return self.name
 
 
+class PricingSettings(models.Model):
+    id = models.PositiveSmallIntegerField(primary_key=True, default=1, editable=False)
+    global_percentage = models.DecimalField(
+        "Porcentaje general", max_digits=7, decimal_places=2, default=0,
+        validators=[MinValueValidator(0)],
+        help_text="Porcentaje agregado al precio del proveedor para todos los productos. Ejemplo: 10 = 10%.",
+    )
+
+    class Meta:
+        verbose_name = "configuración general de ganancias"
+        verbose_name_plural = "configuración general de ganancias"
+        constraints = [
+            models.CheckConstraint(condition=Q(id=1), name="pricing_settings_singleton"),
+            models.CheckConstraint(condition=Q(global_percentage__gte=0), name="pricing_global_nonnegative"),
+        ]
+
+    def __str__(self):
+        return "Ganancia general"
+
+
 class Product(models.Model):
-    """Catálogo canónico. Varios proveedores pueden ofertar el mismo producto (ver Offer);
-    `selected_offer` es la oferta que el administrador decidió mostrar al cliente."""
+    """Catálogo canónico. El administrador elige una oferta independiente por mercado."""
 
     class Status(models.TextChoices):
         ACTIVE = "ACTIVE", "Activo"
         INACTIVE = "INACTIVE", "Inactivo"
         ARCHIVED = "ARCHIVED", "Archivado"
+
+    class MarkupType(models.TextChoices):
+        PERCENT = "PERCENT", "Porcentaje"
+        FIXED = "FIXED", "Valor fijo por unidad base"
 
     name = models.CharField(max_length=255)
     brand = models.CharField(max_length=120, blank=True)
@@ -65,10 +121,6 @@ class Product(models.Model):
     is_provisional = models.BooleanField(
         default=True, help_text="Creado por un proveedor; pendiente de revisión del administrador."
     )
-    selected_offer = models.ForeignKey(
-        "Offer", null=True, blank=True, on_delete=models.SET_NULL, related_name="+",
-        help_text="Oferta (proveedor + precio) que ve el cliente para este producto. La elige el administrador.",
-    )
     tax_rate = models.DecimalField(
         max_digits=5,
         decimal_places=4,
@@ -76,6 +128,14 @@ class Product(models.Model):
         blank=True,
         validators=[MinValueValidator(0)],
         help_text="Fracción (0.15 = 15%). Vacío = tasa por defecto configurada.",
+    )
+    markup_type = models.CharField(
+        "Tipo de ganancia", max_length=7, choices=MarkupType.choices, default=MarkupType.PERCENT,
+    )
+    markup_value = models.DecimalField(
+        "Ganancia del producto", max_digits=12, decimal_places=2, default=0,
+        validators=[MinValueValidator(0)],
+        help_text="Porcentaje (10 = 10%) o dólares por unidad base, según el tipo seleccionado.",
     )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -87,6 +147,10 @@ class Product(models.Model):
             GinIndex(OpClass(Upper("brand"), name="gin_trgm_ops"), name="product_brand_trgm"),
             models.Index(fields=["category", "status"]),
             models.Index(fields=["name", "id"], name="product_name_id_idx"),
+        ]
+        constraints = [
+            models.CheckConstraint(condition=Q(markup_value__gte=0), name="product_markup_nonnegative"),
+            models.CheckConstraint(condition=Q(markup_type__in=["PERCENT", "FIXED"]), name="product_markup_type_valid"),
         ]
 
     def __str__(self):
@@ -128,6 +192,29 @@ class Offer(models.Model):
             .order_by("price")
             .first()
         )
+
+
+class MarketProductSelection(models.Model):
+    """Oferta elegida por el administrador para un producto dentro de un mercado."""
+
+    market = models.ForeignKey(Market, on_delete=models.CASCADE, related_name="product_selections")
+    product = models.ForeignKey(Product, on_delete=models.CASCADE, related_name="market_selections")
+    offer = models.ForeignKey(Offer, on_delete=models.CASCADE, related_name="market_selections")
+
+    class Meta:
+        ordering = ["market__name", "product__name"]
+        constraints = [
+            models.UniqueConstraint(fields=["market", "product"], name="market_product_selection_unique"),
+        ]
+
+    def clean(self):
+        if self.offer_id and self.product_id and self.offer.product_id != self.product_id:
+            raise ValidationError({"offer": "La oferta debe pertenecer al producto seleccionado."})
+        if self.market_id and self.offer_id and self.offer.store.market_id != self.market_id:
+            raise ValidationError({"offer": "El proveedor de la oferta no está asignado a este mercado."})
+
+    def __str__(self):
+        return f"{self.market}: {self.product} · {self.offer.store}"
 
 
 class SaleUnit(models.Model):

@@ -8,6 +8,8 @@ class QuoteRequestSerializer(serializers.Serializer):
 
 
 class QuoteSerializer(serializers.ModelSerializer):
+    market_id = serializers.IntegerField(source="market.id", read_only=True)
+    market_name = serializers.CharField(source="market.name", read_only=True)
     address_id = serializers.IntegerField(read_only=True)
     lines = serializers.ListField(child=serializers.DictField(), read_only=True)
 
@@ -15,12 +17,16 @@ class QuoteSerializer(serializers.ModelSerializer):
         model = Quote
         fields = [
             "id",
+            "market_id",
+            "market_name",
             "address_id",
             "lines",
             "currency",
             "subtotal",
             "tax_total",
             "delivery_fee",
+            "delivery_truck_surcharge",
+            "delivery_requires_truck",
             "total",
             "delivery_zone",
             "expires_at",
@@ -65,11 +71,15 @@ class OrderSerializer(serializers.ModelSerializer):
         model = Order
         fields = [
             "id",
+            "market",
+            "market_name",
             "status",
             "currency",
             "subtotal",
             "tax_total",
             "delivery_fee",
+            "delivery_truck_surcharge",
+            "delivery_requires_truck",
             "total",
             "shipping",
             "items",

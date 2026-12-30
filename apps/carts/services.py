@@ -3,19 +3,45 @@ from decimal import Decimal
 
 from django.conf import settings
 from django.db import IntegrityError, transaction
+from django.db.models import F
 
-from apps.catalog.models import Offer, ProductUnit
+from apps.catalog.models import Market, Offer, ProductUnit
+from apps.catalog.pricing import global_percentage, selling_price
 from apps.common.exceptions import ConflictError, DomainError
 
 from .models import Cart, CartItem
 
 
-def get_active_cart(user) -> Cart:
+def get_active_cart(user, market_id: int | None = None) -> Cart:
+    market = None
+    if market_id is not None:
+        market = Market.objects.filter(pk=market_id, is_active=True).first()
+        if market is None:
+            raise DomainError("El mercado seleccionado no está disponible.", code="market_unavailable")
     try:
         with transaction.atomic():
-            cart, _ = Cart.objects.get_or_create(user=user, is_active=True)
+            cart = Cart.objects.filter(user=user, is_active=True).first()
+            if cart is None:
+                if market is None:
+                    raise DomainError("Selecciona un mercado antes de usar el carrito.", code="market_required")
+                cart = Cart.objects.create(user=user, market=market)
     except IntegrityError:  # carrera con otra petición del mismo usuario
         cart = Cart.objects.get(user=user, is_active=True)
+    return cart
+
+
+@transaction.atomic
+def set_cart_market(user, market_id: int) -> Cart:
+    cart = Cart.objects.select_for_update().get(pk=get_active_cart(user, market_id).pk)
+    if cart.market_id != market_id:
+        if cart.items.exists():
+            raise ConflictError(
+                "Vacía el carrito antes de cambiar de mercado.",
+                code="cart_market_mismatch",
+                details={"market_id": cart.market_id},
+            )
+        cart.market_id = market_id
+        cart.save(update_fields=["market", "updated_at"])
     return cart
 
 
@@ -34,11 +60,22 @@ class CartLine:
 def load_lines(cart: Cart) -> list[CartLine]:
     """Líneas del carrito con precios y disponibilidad vigentes (nunca los enviados por el cliente)."""
     items = list(cart.items.all().select_related("product_unit__sale_unit").order_by("id"))
+    if not items:
+        return []
+    percentage = global_percentage()
     offers = (
         Offer.objects.with_available_stock()
         .select_related("store", "product", "inventory")
         .prefetch_related("unit_prices")
         .in_bulk([i.offer_id for i in items])
+    )
+    purchasable_in_market = set(
+        Offer.objects.filter(
+            pk__in=[i.offer_id for i in items],
+            store__market=cart.market,
+            market_selections__market=cart.market,
+            market_selections__product_id=F("product_id"),
+        ).values_list("pk", flat=True)
     )
     lines = []
     for item in items:
@@ -55,18 +92,28 @@ def load_lines(cart: Cart) -> list[CartLine]:
             or not item.product_unit.is_active
             or unit_price is None
             or not unit_price.is_active
+            or item.offer_id not in purchasable_in_market
+            or not cart.market.is_active
         ):
             line.issues.append("unavailable")
         elif item.quantity * factor > offer.inventory.available:
             line.issues.append("insufficient_stock")
-        line.unit_price = unit_price.price if unit_price else None
+        line.unit_price = selling_price(unit_price.price, factor, offer.product, percentage) if unit_price else None
         lines.append(line)
     return lines
 
 
-def _purchasable_offer(offer_id: int) -> Offer:
+def _purchasable_offer(offer_id: int, market: Market) -> Offer:
     offer = (
-        Offer.objects.purchasable().select_related("store", "product").filter(pk=offer_id).first()
+        Offer.objects.purchasable()
+        .select_related("store", "product")
+        .filter(
+            pk=offer_id,
+            store__market=market,
+            market_selections__market=market,
+            market_selections__product_id=F("product_id"),
+        )
+        .first()
     )
     if offer is None:
         raise DomainError("La oferta no existe o no está disponible.", code="offer_unavailable")
@@ -100,10 +147,19 @@ def _check_quantity(offer: Offer, factor: int, quantity: int) -> None:
 
 
 @transaction.atomic
-def add_item(user, offer_id: int, product_unit_id: int, quantity: int) -> CartItem:
-    offer = _purchasable_offer(offer_id)
+def add_item(user, market_id: int, offer_id: int, product_unit_id: int, quantity: int) -> CartItem:
+    cart = Cart.objects.select_for_update().get(pk=get_active_cart(user, market_id).pk)
+    if cart.market_id != market_id:
+        if cart.items.exists():
+            raise ConflictError(
+                "Vacía el carrito antes de cambiar de mercado.",
+                code="cart_market_mismatch",
+                details={"market_id": cart.market_id},
+            )
+        cart.market_id = market_id
+        cart.save(update_fields=["market", "updated_at"])
+    offer = _purchasable_offer(offer_id, cart.market)
     product_unit, _ = _purchasable_unit_price(offer, product_unit_id)
-    cart = Cart.objects.select_for_update().get(pk=get_active_cart(user).pk)
     item = CartItem.objects.filter(cart=cart, offer=offer, product_unit=product_unit).first()
     new_qty = (item.quantity if item else 0) + quantity
     _check_quantity(offer, product_unit.sale_unit.factor, new_qty)
@@ -117,7 +173,7 @@ def add_item(user, offer_id: int, product_unit_id: int, quantity: int) -> CartIt
 
 @transaction.atomic
 def set_quantity(item: CartItem, quantity: int) -> CartItem:
-    offer = _purchasable_offer(item.offer_id)
+    offer = _purchasable_offer(item.offer_id, item.cart.market)
     _check_quantity(offer, item.product_unit.sale_unit.factor, quantity)
     item.quantity = quantity
     item.save(update_fields=["quantity", "updated_at"])

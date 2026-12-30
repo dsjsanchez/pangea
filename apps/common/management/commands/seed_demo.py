@@ -7,7 +7,16 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
 from apps.accounts.models import User
-from apps.catalog.models import Category, Offer, Product, ProductUnit, SaleUnit, Store
+from apps.catalog.models import (
+    Category,
+    Market,
+    MarketProductSelection,
+    Offer,
+    Product,
+    ProductUnit,
+    SaleUnit,
+    Store,
+)
 from apps.catalog.services import select_offer_for_product, set_offer_unit_price
 from apps.delivery.models import DeliveryZone
 from apps.inventory.services import set_stock
@@ -56,6 +65,10 @@ class Command(BaseCommand):
         if not settings.DEBUG and not opts["force"]:
             raise CommandError("seed_demo está pensado para desarrollo; use --force bajo su responsabilidad.")
         call_command("setup_roles", verbosity=0)
+        markets = [
+            Market.objects.get_or_create(slug="sauces", defaults={"name": "Sauces"})[0],
+            Market.objects.get_or_create(slug="montebello", defaults={"name": "Montebello"})[0],
+        ]
 
         sale_units = {}
         for slug, name, factor in SALE_UNITS:
@@ -63,13 +76,22 @@ class Command(BaseCommand):
             sale_units[slug] = unit
 
         duplicate_offers = []
-        for slug, store_name, products in SUPPLIERS:
+        for supplier_index, (slug, store_name, products) in enumerate(SUPPLIERS):
+            market = markets[supplier_index % len(markets)]
             user, _ = self._user(f"{slug}@example.com", is_admin=False)
-            store, _ = Store.objects.get_or_create(owner=user, defaults={"name": store_name, "slug": slug})
+            store, _ = Store.objects.get_or_create(
+                owner=user, defaults={"name": store_name, "slug": slug, "market": market}
+            )
+            if store.market_id != market.pk:
+                store.market = market
+                store.save(update_fields=["market"])
+            MarketProductSelection.objects.filter(offer__store=store).exclude(market=market).delete()
             for name, brand, cat_slug, stock, unit_prices in products:
                 category, _ = Category.objects.get_or_create(slug=cat_slug, defaults={"name": cat_slug.capitalize()})
                 offer = Offer.objects.filter(store=store, product__name=name).first()
                 if offer is not None:
+                    if not offer.product.market_selections.filter(market=market).exists():
+                        select_offer_for_product(offer.product, offer, market)
                     continue  # ya sembrado en una corrida anterior
                 product = Product.objects.filter(name=name).exclude(offers__store=store).first()
                 is_new_product = product is None
@@ -85,16 +107,19 @@ class Command(BaseCommand):
                 set_stock(offer, stock, reason="seed_demo")
                 if not is_new_product:
                     duplicate_offers.append(product)
-                elif product.selected_offer_id is None:
-                    select_offer_for_product(product, offer)
+                else:
+                    select_offer_for_product(product, offer, market)
 
         # Curaduría del administrador: para el producto con dos proveedores, elige el de precio más bajo.
         for product in duplicate_offers:
-            cheapest = min(
-                (o for o in product.offers.all() if o.cheapest_unit_price),
-                key=lambda o: o.cheapest_unit_price.price,
-            )
-            select_offer_for_product(product, cheapest)
+            for market in markets:
+                eligible_offers = [
+                    offer for offer in product.offers.filter(store__market=market)
+                    if offer.cheapest_unit_price
+                ]
+                if eligible_offers:
+                    cheapest = min(eligible_offers, key=lambda offer: offer.cheapest_unit_price.price)
+                    select_offer_for_product(product, cheapest, market)
 
         DeliveryZone.objects.get_or_create(
             name="DEMO - Quito", defaults={"city": "Quito", "fee": Decimal("2.50"), "is_active": True}

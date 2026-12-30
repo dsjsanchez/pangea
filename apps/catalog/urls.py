@@ -4,6 +4,7 @@ from rest_framework.routers import SimpleRouter
 from . import supplier_views, views
 
 router = SimpleRouter()
+router.register("markets", views.MarketViewSet, basename="market")
 router.register("categories", views.CategoryViewSet, basename="category")
 router.register("stores", views.StoreViewSet, basename="store")
 router.register("products", views.ProductViewSet, basename="product")

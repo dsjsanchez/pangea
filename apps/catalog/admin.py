@@ -8,16 +8,48 @@ from apps.common.admin import ExportCsvMixin
 from apps.common.audit import record_audit
 
 from . import csv_import
-from .models import Category, Offer, OfferUnitPrice, PriceHistory, Product, ProductUnit, SaleUnit, Store
+from .models import (
+    Category,
+    Market,
+    MarketProductSelection,
+    Offer,
+    OfferUnitPrice,
+    PriceHistory,
+    PricingSettings,
+    Product,
+    ProductUnit,
+    SaleUnit,
+    Store,
+)
 from .services import log_price_change
+
+
+@admin.register(PricingSettings)
+class PricingSettingsAdmin(admin.ModelAdmin):
+    list_display = ("__str__", "global_percentage")
+    fields = ("global_percentage",)
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
 
 
 @admin.register(Store)
 class StoreAdmin(ExportCsvMixin, admin.ModelAdmin):
-    list_display = ("name", "slug", "owner", "status")
-    list_filter = ("status",)
+    list_display = ("name", "slug", "owner", "market", "status")
+    list_filter = ("status", "market")
     search_fields = ("name", "slug", "owner__email")
     autocomplete_fields = ("owner",)
+    prepopulated_fields = {"slug": ("name",)}
+
+
+@admin.register(Market)
+class MarketAdmin(ExportCsvMixin, admin.ModelAdmin):
+    list_display = ("name", "slug", "is_active")
+    list_filter = ("is_active",)
+    search_fields = ("name", "slug")
     prepopulated_fields = {"slug": ("name",)}
 
 
@@ -88,41 +120,43 @@ class OfferInline(admin.TabularInline):
         return False
 
 
+class MarketProductSelectionInline(admin.TabularInline):
+    model = MarketProductSelection
+    extra = 0
+    autocomplete_fields = ("market", "offer")
+
+
 @admin.register(Product)
 class ProductAdmin(ExportCsvMixin, admin.ModelAdmin):
-    list_display = ("name", "brand", "internal_sku", "category", "status", "is_provisional", "selected_offer", "updated_at")
+    list_display = ("name", "brand", "internal_sku", "category", "status", "is_provisional", "updated_at")
     list_filter = ("status", "is_provisional", "category")
     search_fields = ("name", "brand", "internal_sku", "barcode")
     autocomplete_fields = ("category",)
     list_per_page = 50
-    list_select_related = ("category", "selected_offer__store")
-    inlines = [ProductUnitInline, OfferInline]
+    list_select_related = ("category",)
+    inlines = [ProductUnitInline, OfferInline, MarketProductSelectionInline]
     change_list_template = "admin/catalog/product/change_list.html"
     fields = (
         "name", "brand", "description", "internal_sku", "barcode", "image",
-        "status", "category", "tax_rate", "selected_offer", "is_provisional",
+        "status", "category", "tax_rate", "markup_type", "markup_value", "is_provisional",
     )
 
     def get_readonly_fields(self, request, obj=None):
         return ("internal_sku", "is_provisional") if obj else ()
 
-    def get_form(self, request, obj=None, **kwargs):
-        form = super().get_form(request, obj, **kwargs)
-        if obj is not None and "selected_offer" in form.base_fields:
-            # El administrador solo puede elegir entre las ofertas de ESTE producto.
-            form.base_fields["selected_offer"].queryset = Offer.objects.filter(product=obj).select_related("store")
-            form.base_fields["selected_offer"].help_text = (
-                "Precio y proveedor que verá el cliente para este producto."
-            )
-        return form
-
-    def save_model(self, request, obj, form, change):
-        selected_offer_changed = change and "selected_offer" in form.changed_data
-        if selected_offer_changed and obj.selected_offer is not None:
-            obj.is_provisional = False
-        super().save_model(request, obj, form, change)
-        if selected_offer_changed:
-            record_audit(request.user, "product.offer_selected", obj, {"offer_id": obj.selected_offer_id})
+    def save_formset(self, request, form, formset, change):
+        super().save_formset(request, form, formset, change)
+        if formset.model is MarketProductSelection:
+            product = form.instance
+            product.is_provisional = not product.market_selections.exists()
+            product.save(update_fields=["is_provisional", "updated_at"])
+            for selection in [*formset.new_objects, *(obj for obj, _ in formset.changed_objects)]:
+                record_audit(
+                    request.user,
+                    "product.market_offer_selected",
+                    product,
+                    {"market_id": selection.market_id, "offer_id": selection.offer_id},
+                )
 
     def get_urls(self):
         custom = [path("import-csv/", self.admin_site.admin_view(self.import_csv), name="catalog_product_import_csv")]

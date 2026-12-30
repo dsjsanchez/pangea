@@ -38,6 +38,18 @@ el servidor). El cliente solo arma la solicitud y refleja la respuesta.
 
 ## Desarrollo
 
+Con Docker Compose, desde la raíz del repositorio:
+
+```bash
+docker compose up --build
+```
+
+Vite queda disponible en `http://localhost:5173/`, usa el proxy del contenedor `web` para
+la API y recarga los cambios de `frontend/`. Si cambias dependencias, reconstruye con
+`docker compose build frontend`.
+
+Sin Docker:
+
 ```bash
 npm install
 npm run dev

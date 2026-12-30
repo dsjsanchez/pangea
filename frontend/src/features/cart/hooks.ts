@@ -16,8 +16,17 @@ export function useCart() {
 export function useAddCartItem() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ offerId, productUnitId, quantity }: { offerId: number; productUnitId: number; quantity: number }) =>
-      cartApi.addItem(offerId, productUnitId, quantity),
+    mutationFn: ({
+      marketId,
+      offerId,
+      productUnitId,
+      quantity,
+    }: {
+      marketId: number;
+      offerId: number;
+      productUnitId: number;
+      quantity: number;
+    }) => cartApi.addItem(marketId, offerId, productUnitId, quantity),
     onSuccess: (cart) => {
       queryClient.setQueryData(["cart"], cart);
       toast({ title: "Agregado al carrito", variant: "success" });

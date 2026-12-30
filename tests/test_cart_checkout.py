@@ -5,7 +5,7 @@ import pytest
 from django.utils import timezone
 
 from apps.carts.models import Cart
-from apps.catalog.models import OfferUnitPrice
+from apps.catalog.models import OfferUnitPrice, PricingSettings, Product
 from apps.inventory.models import Inventory
 from apps.orders.models import Order, Quote
 
@@ -28,7 +28,13 @@ def test_add_item_merges_lines_and_uses_server_price(user, auth_client):
     offer = factories.make_own_offer(price="10.00", stock=10)
     r = auth_client.post(
         "/api/v1/cart/items/",
-        {"offer_id": offer.pk, "product_unit_id": offer.default_unit.pk, "quantity": 2, "price": "0.01"},
+        {
+            "market_id": offer.default_market_id,
+            "offer_id": offer.pk,
+            "product_unit_id": offer.default_unit.pk,
+            "quantity": 2,
+            "price": "0.01",
+        },
         format="json",
     )
     assert r.status_code == 201
@@ -38,6 +44,7 @@ def test_add_item_merges_lines_and_uses_server_price(user, auth_client):
     assert cart["items"][0]["quantity"] == 5
     assert cart["items"][0]["unit_price"] == "10.00"
     assert cart["subtotal"] == "50.00"
+    assert cart["market_id"] == offer.default_market_id
 
 
 def test_cart_validations(auth_client):
@@ -47,12 +54,22 @@ def test_cart_validations(auth_client):
     assert add_to_cart(auth_client, gone, 1).status_code == 400  # no disponible
     assert auth_client.post(
         "/api/v1/cart/items/",
-        {"offer_id": own.pk, "product_unit_id": own.default_unit.pk, "quantity": 0},
+        {
+            "market_id": own.default_market_id,
+            "offer_id": own.pk,
+            "product_unit_id": own.default_unit.pk,
+            "quantity": 0,
+        },
         format="json",
     ).status_code == 400
     assert auth_client.post(
         "/api/v1/cart/items/",
-        {"offer_id": 999999, "product_unit_id": own.default_unit.pk, "quantity": 1},
+        {
+            "market_id": own.default_market_id,
+            "offer_id": 999999,
+            "product_unit_id": own.default_unit.pk,
+            "quantity": 1,
+        },
         format="json",
     ).status_code == 400
     assert add_to_cart(auth_client, own, 1000).status_code == 400
@@ -68,6 +85,24 @@ def test_update_and_delete_item_only_for_owner(user, auth_client):
     assert auth_client.delete(f"/api/v1/cart/items/{item_id}/").data["items"] == []
 
 
+def test_cart_cannot_switch_market_until_empty(auth_client):
+    sauces = factories.make_market()
+    montebello = factories.make_market("Montebello", "montebello")
+    sauces_offer = factories.make_own_offer(name="Arroz", market=sauces)
+    montebello_offer = factories.make_own_offer(name="Leche", market=montebello)
+
+    assert auth_client.put("/api/v1/cart/market/", {"market_id": sauces.pk}, format="json").status_code == 200
+    add_to_cart(auth_client, sauces_offer)
+    blocked = auth_client.put("/api/v1/cart/market/", {"market_id": montebello.pk}, format="json")
+    assert blocked.status_code == 409 and blocked.data["code"] == "cart_market_mismatch"
+
+    item_id = auth_client.get("/api/v1/cart/").data["items"][0]["id"]
+    auth_client.delete(f"/api/v1/cart/items/{item_id}/")
+    switched = auth_client.put("/api/v1/cart/market/", {"market_id": montebello.pk}, format="json")
+    assert switched.status_code == 200 and switched.data["market_id"] == montebello.pk
+    assert add_to_cart(auth_client, montebello_offer).status_code == 201
+
+
 def test_quote_calculates_taxes_and_delivery(auth_client, address):
     a = factories.make_own_offer(price="10.00", stock=5)
     b = factories.make_own_offer(price="1.50", stock=5)
@@ -80,6 +115,29 @@ def test_quote_calculates_taxes_and_delivery(auth_client, address):
     assert r.data["tax_total"] == "2.30"
     assert r.data["delivery_fee"] == "2.00"
     assert r.data["total"] == "27.30"
+
+
+def test_markup_applies_to_cart_quote_and_order_and_changes_invalidate_quote(auth_client, address):
+    PricingSettings.objects.filter(pk=1).update(global_percentage="10")
+    unit = factories.make_sale_unit(name="Caja", factor=12)
+    offer = factories.make_own_offer(
+        price="10.00", stock=50, sale_unit=unit, markup_type="FIXED", markup_value="0.25",
+    )
+    cart = add_to_cart(auth_client, offer, 2)
+    assert cart.data["items"][0]["unit_price"] == "14.00"
+    quote = get_quote(auth_client, address)
+    assert quote.data["subtotal"] == "28.00"
+    assert quote.data["tax_total"] == "2.80"
+
+    PricingSettings.objects.filter(pk=1).update(global_percentage="20")
+    stale = place_order(auth_client, quote.data["id"])
+    assert stale.status_code == 409 and stale.data["code"] == "quote_outdated"
+    assert stale.data["details"]["quote"]["subtotal"] == "30.00"
+    order = place_order(auth_client, stale.data["details"]["quote"]["id"], "new-markup-order")
+    assert order.status_code == 201
+    Product.objects.filter(pk=offer.product_id).update(markup_value="9.00")
+    detail = auth_client.get(f"/api/v1/orders/{order.data['id']}/").data
+    assert detail["items"][0]["unit_price"] == "15.00"
 
 
 def test_quote_empty_cart_and_foreign_address(auth_client, address):

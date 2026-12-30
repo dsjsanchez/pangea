@@ -13,6 +13,7 @@ from django.utils import timezone
 from apps.accounts.models import Address
 from apps.carts.models import Cart
 from apps.carts.services import get_active_cart, load_lines
+from apps.catalog.models import Market
 from apps.common.audit import record_audit
 from apps.common.context import bind_order
 from apps.common.exceptions import ConflictError, DomainError, NotFoundError
@@ -25,6 +26,7 @@ from .models import Order, OrderItem, OrderStatusHistory, Quote
 logger = logging.getLogger(__name__)
 CENT = Decimal("0.01")
 O = Order.Status  # noqa: E741
+_ROUTE_NOT_PREPARED = object()
 
 
 def money(value) -> Decimal:
@@ -56,12 +58,14 @@ class Pricing:
     subtotal: Decimal
     tax_total: Decimal
     delivery_fee: Decimal
+    delivery_truck_surcharge: Decimal
+    delivery_requires_truck: bool
     delivery_zone: str
     total: Decimal
     fingerprint: str
 
 
-def price_cart(cart: Cart, address: Address) -> Pricing:
+def price_cart(cart: Cart, address: Address, route=_ROUTE_NOT_PREPARED) -> Pricing:
     cart_lines = load_lines(cart)
     if not cart_lines:
         raise DomainError("El carrito está vacío.", code="cart_empty")
@@ -98,19 +102,31 @@ def price_cart(cart: Cart, address: Address) -> Pricing:
                 line_total=line_total,
             )
         )
-    fee, zone = delivery_services.compute_delivery_fee(address)
     subtotal = sum((p.line_total for p in priced), Decimal("0.00"))
     tax_total = sum((p.tax_amount for p in priced), Decimal("0.00"))
+    if route is _ROUTE_NOT_PREPARED:
+        route = delivery_services.prepare_route(cart.market, address)
+    fee, zone, truck_surcharge, requires_truck = delivery_services.compute_delivery_fee(
+        address, cart.market, subtotal, route,
+    )
     total = subtotal + tax_total + money(fee)
     fingerprint = hashlib.sha256(
         json.dumps(
             {
                 "address": address.pk,
+                "market": cart.market_id,
+                "delivery_location": [
+                    str(address.latitude), str(address.longitude),
+                    str(cart.market.latitude), str(cart.market.longitude),
+                    address.address_line, address.city, address.reference,
+                ],
                 "lines": [
                     [p.offer_id, p.product_unit_id, p.quantity, str(p.unit_price), str(p.tax_rate), line.offer.available_stock]
                     for p, line in zip(priced, cart_lines, strict=True)
                 ],
                 "fee": str(money(fee)),
+                "truck_surcharge": str(money(truck_surcharge)),
+                "requires_truck": requires_truck,
                 "total": str(total),
             },
             sort_keys=True,
@@ -121,6 +137,8 @@ def price_cart(cart: Cart, address: Address) -> Pricing:
         subtotal=subtotal,
         tax_total=tax_total,
         delivery_fee=money(fee),
+        delivery_truck_surcharge=money(truck_surcharge),
+        delivery_requires_truck=requires_truck,
         delivery_zone=zone,
         total=total,
         fingerprint=fingerprint,
@@ -147,9 +165,11 @@ def create_quote(user, address_id: int) -> Quote:
     address = Address.objects.filter(pk=address_id, user=user).first()
     if address is None:
         raise NotFoundError("Dirección no encontrada.")
-    pricing = price_cart(get_active_cart(user), address)
+    cart = get_active_cart(user)
+    pricing = price_cart(cart, address)
     return Quote.objects.create(
         user=user,
+        market=cart.market,
         address=address,
         fingerprint=pricing.fingerprint,
         lines=[_line_json(p) for p in pricing.lines],
@@ -157,6 +177,8 @@ def create_quote(user, address_id: int) -> Quote:
         subtotal=pricing.subtotal,
         tax_total=pricing.tax_total,
         delivery_fee=pricing.delivery_fee,
+        delivery_truck_surcharge=pricing.delivery_truck_surcharge,
+        delivery_requires_truck=pricing.delivery_requires_truck,
         total=pricing.total,
         delivery_zone=pricing.delivery_zone,
         expires_at=timezone.now() + timedelta(seconds=settings.QUOTE_TTL_SECONDS),
@@ -183,6 +205,16 @@ def create_order(user, idempotency_key: str, quote_id) -> tuple[Order, bool]:
     """Devuelve (pedido, creado). Misma clave + mismo cuerpo -> pedido existente; cuerpo distinto -> 409."""
     request_hash = _request_hash(quote_id)
     address_id = None
+    route = None
+    quote_hint = Quote.objects.select_related("address", "market").filter(pk=quote_id, user=user).first()
+    if (
+        quote_hint is not None
+        and quote_hint.market_id is not None
+        and quote_hint.consumed_at is None
+        and quote_hint.expires_at > timezone.now()
+        and not Order.objects.filter(user=user, idempotency_key=idempotency_key).exists()
+    ):
+        route = delivery_services.prepare_route(quote_hint.market, quote_hint.address)
     try:
         with transaction.atomic():
             # Serializa los checkouts del mismo usuario (idempotencia sin carreras).
@@ -206,9 +238,15 @@ def create_order(user, idempotency_key: str, quote_id) -> tuple[Order, bool]:
             cart = Cart.objects.select_for_update().filter(user=user, is_active=True).first()
             if cart is None:
                 raise DomainError("El carrito está vacío.", code="cart_empty")
-            pricing = price_cart(cart, quote.address)
+            if cart.market_id != quote.market_id:
+                raise _StaleQuote("quote_outdated", "El mercado del carrito cambió; confirme una nueva cotización.")
+            quote.address = Address.objects.select_for_update().get(pk=quote.address_id)
+            pricing = price_cart(cart, quote.address, route)
             if pricing.fingerprint != quote.fingerprint:
                 raise _StaleQuote("quote_outdated", "Precios, stock o tarifa cambiaron; confirme la nueva cotización.")
+            market = Market.objects.select_for_update().get(pk=cart.market_id)
+            if (market.latitude, market.longitude) != (cart.market.latitude, cart.market.longitude):
+                raise _StaleQuote("quote_outdated", "La ubicación del mercado cambió; confirme una nueva cotización.")
             order = _persist_order(user, quote, pricing, cart, idempotency_key, request_hash)
     except _StaleQuote as stale:
         try:
@@ -224,6 +262,8 @@ def _persist_order(user, quote, pricing, cart, idempotency_key, request_hash) ->
     address = quote.address
     order = Order.objects.create(
         user=user,
+        market=cart.market,
+        market_name=cart.market.name,
         idempotency_key=idempotency_key,
         request_hash=request_hash,
         quote=quote,
@@ -231,6 +271,8 @@ def _persist_order(user, quote, pricing, cart, idempotency_key, request_hash) ->
         subtotal=pricing.subtotal,
         tax_total=pricing.tax_total,
         delivery_fee=pricing.delivery_fee,
+        delivery_truck_surcharge=pricing.delivery_truck_surcharge,
+        delivery_requires_truck=pricing.delivery_requires_truck,
         total=pricing.total,
         shipping_address_line=address.address_line,
         shipping_city=address.city,

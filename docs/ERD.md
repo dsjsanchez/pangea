@@ -4,12 +4,15 @@
 erDiagram
     User ||--o{ Address : tiene
     User ||--o| Store : "es proveedor de (opcional)"
+    Market ||--o{ Store : "asigna un mercado único"
     User ||--o{ Cart : tiene
     Cart ||--o{ CartItem : contiene
     Offer ||--o{ CartItem : "referenciada por"
     Store ||--o{ Offer : publica
     Product ||--o{ Offer : "tiene ofertas de proveedores"
-    Product ||--o| Offer : "selected_offer (la que ve el cliente)"
+    Market ||--o{ MarketProductSelection : "selecciona"
+    Product ||--o{ MarketProductSelection : "catálogo por mercado"
+    Offer ||--o| MarketProductSelection : "oferta curada"
     Category ||--o{ Product : clasifica
     Category ||--o{ Category : "padre/hijo"
     Offer ||--o{ PriceHistory : registra
@@ -32,13 +35,19 @@ erDiagram
            string email "único, normalizado (minúsculas)"
            string phone
            bool is_active }
+    Market { bigint id PK
+             string name
+             string slug UK }
     Store { string slug UK
             bigint owner_id FK "OneToOne con User (el proveedor)"
+            bigint market_id FK "un único mercado, asignado por el administrador"
             string status "ACTIVE | INACTIVE" }
+    MarketProductSelection { bigint market_id FK
+                             bigint product_id FK
+                             bigint offer_id FK "única oferta visible en ese mercado" }
     Product { string internal_sku UK
               string barcode
               bool is_provisional "pendiente de revisión del administrador"
-              bigint selected_offer_id FK "oferta visible al cliente, elegida por el admin"
               decimal tax_rate "opcional" }
     Offer { bigint product_id FK
             bigint store_id FK
@@ -67,8 +76,8 @@ erDiagram
 | Tabla | Restricción |
 |---|---|
 | `catalog_offer` | `UNIQUE (store, product)` (un proveedor no duplica oferta sobre el mismo producto), `CHECK price >= 0`, índices `(product, store)`, `(store, is_active)` |
-| `catalog_product` | `selected_offer` (FK a `Offer`, nullable) elegido por el administrador; índices GIN trigram sobre `UPPER(name)` y `UPPER(brand)` |
-| `catalog_store` | `owner` único (`OneToOneField` a `User`) |
+| `catalog_marketproductselection` | `UNIQUE (market, product)` (una oferta visible por producto y mercado) |
+| `catalog_store` | `owner` único (`OneToOneField` a `User`); exactamente un `market` asignado por el administrador |
 | `inventory_inventory` | `CHECK stock_on_hand >= 0`, `CHECK reserved >= 0`, `CHECK reserved <= stock_on_hand` (aplica a la oferta de cualquier proveedor) |
 | `inventory_stockmovement` | `UNIQUE (order, inventory, movement_type)` -> reservar/liberar/consumir/reingresar es idempotente |
 | `carts_cart` | un carrito activo por usuario (índice único parcial) |

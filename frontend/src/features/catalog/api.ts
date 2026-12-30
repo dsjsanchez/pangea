@@ -1,8 +1,9 @@
 import { apiClient } from "@/lib/api-client";
-import type { Category, Paginated, Product, ProductFilters, Store } from "@/types/catalog";
+import type { Category, Market, Paginated, Product, ProductFilters, Store } from "@/types/catalog";
 
 function buildParams(filters: ProductFilters) {
   const params: Record<string, string | number | boolean> = {};
+  params.market = filters.market;
   if (filters.search) params.search = filters.search;
   if (filters.category) params.category = filters.category;
   if (filters.min_price) params.min_price = filters.min_price;
@@ -15,11 +16,13 @@ function buildParams(filters: ProductFilters) {
 }
 
 export const catalogApi = {
+  markets: () => apiClient.get<Market[] | Paginated<Market>>("/markets/").then((r) => r.data),
   categories: () => apiClient.get<Category[] | Paginated<Category>>("/categories/").then((r) => r.data),
   stores: () => apiClient.get<Store[] | Paginated<Store>>("/stores/").then((r) => r.data),
-  products: (filters: ProductFilters = {}) =>
+  products: (filters: ProductFilters) =>
     apiClient.get<Paginated<Product>>("/products/", { params: buildParams(filters) }).then((r) => r.data),
-  product: (id: number) => apiClient.get<Product>(`/products/${id}/`).then((r) => r.data),
+  product: (id: number, market: string) =>
+    apiClient.get<Product>(`/products/${id}/`, { params: { market } }).then((r) => r.data),
 };
 
 /** Normaliza respuestas que pueden venir paginadas o como lista simple. */

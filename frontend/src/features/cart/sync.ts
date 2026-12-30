@@ -3,6 +3,7 @@ import { cartApi } from "./api";
 import { useListsStore } from "@/stores/lists-store";
 import { toast } from "@/components/ui/use-toast";
 import { getApiErrorMessage } from "@/lib/api-client";
+import { useMarketStore } from "@/stores/market-store";
 
 /**
  * Hace que el carrito real del backend refleje exactamente la lista de compra activa:
@@ -12,9 +13,12 @@ export function useSyncActiveListToCart() {
   const queryClient = useQueryClient();
   const lists = useListsStore((s) => s.lists);
   const activeListId = useListsStore((s) => s.activeListId);
+  const marketId = useMarketStore((s) => s.selectedMarketId);
 
   return useMutation({
     mutationFn: async () => {
+      if (!marketId) throw new Error("Selecciona un mercado antes de continuar.");
+      await cartApi.setMarket(marketId);
       const activeList = lists.find((l) => l.id === activeListId);
       const items = activeList?.items ?? [];
       const cart = await cartApi.get();
@@ -31,7 +35,7 @@ export function useSyncActiveListToCart() {
           }
           byKey.delete(k);
         } else {
-          await cartApi.addItem(draftItem.offerId, draftItem.productUnitId, draftItem.quantity);
+          await cartApi.addItem(marketId, draftItem.offerId, draftItem.productUnitId, draftItem.quantity);
         }
       }
       // Lo que queda en byKey estaba en el carrito pero ya no está en la lista activa.

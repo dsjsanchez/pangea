@@ -1,12 +1,29 @@
 from drf_spectacular.utils import extend_schema
+from rest_framework import serializers
+from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.common.exceptions import NotFoundError
 from apps.orders.models import Order
 
-from .models import Delivery
+from .models import Delivery, DeliveryPricing
 from .serializers import DeliverySerializer
+
+
+class DeliverySettingsSerializer(serializers.Serializer):
+    requires_location = serializers.BooleanField()
+
+
+@extend_schema(tags=["delivery"])
+class DeliverySettingsView(APIView):
+    permission_classes = [AllowAny]
+    authentication_classes = []
+
+    @extend_schema(responses=DeliverySettingsSerializer)
+    def get(self, request):
+        pricing = DeliveryPricing.objects.get(pk=1)
+        return Response({"requires_location": pricing.method != DeliveryPricing.Method.LEGACY})
 
 
 @extend_schema(tags=["delivery"])

@@ -24,3 +24,12 @@ export function useCreateAddress() {
     onError: (error) => toast({ title: "No se pudo guardar la dirección", description: getApiErrorMessage(error), variant: "destructive" }),
   });
 }
+
+export function useUpdateAddress() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, input }: { id: number; input: Partial<AddressInput> }) => addressesApi.update(id, input),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["addresses"] }),
+    onError: (error) => toast({ title: "No se pudo guardar la ubicación", description: getApiErrorMessage(error), variant: "destructive" }),
+  });
+}

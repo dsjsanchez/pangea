@@ -34,7 +34,9 @@ class SupplierOfferSerializer(serializers.ModelSerializer):
     barcode = serializers.CharField(source="product.barcode", read_only=True)
     category = serializers.SlugRelatedField(source="product.category", slug_field="slug", read_only=True)
     is_provisional = serializers.BooleanField(source="product.is_provisional", read_only=True)
-    is_selected = serializers.SerializerMethodField(help_text="Si el administrador eligió esta oferta para el cliente.")
+    is_selected = serializers.SerializerMethodField(
+        help_text="Si el administrador eligió esta oferta para el cliente en algún mercado."
+    )
     stock = serializers.SerializerMethodField()
     unit_prices = serializers.SerializerMethodField()
 
@@ -50,7 +52,7 @@ class SupplierOfferSerializer(serializers.ModelSerializer):
         return inv.stock_on_hand if inv else 0
 
     def get_is_selected(self, obj) -> bool:
-        return obj.product.selected_offer_id == obj.pk
+        return bool(list(obj.market_selections.all()))
 
     @extend_schema_field(SupplierUnitPriceSerializer(many=True))
     def get_unit_prices(self, obj) -> list[dict]:

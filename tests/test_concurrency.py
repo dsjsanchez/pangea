@@ -4,6 +4,8 @@ import pytest
 from django.db import connections
 from rest_framework.test import APIClient
 
+from apps.catalog.models import PricingSettings
+from apps.delivery.models import DeliveryPricing
 from apps.inventory.models import Inventory, StockMovement
 from apps.orders.models import Order
 from apps.payments.models import PaymentAttempt, PaymentEvent
@@ -12,6 +14,12 @@ from . import factories
 from .flows import add_to_cart, create_payment, full_order, get_quote, place_order, send_webhook
 
 pytestmark = pytest.mark.django_db(transaction=True)
+
+
+@pytest.fixture(autouse=True)
+def pricing_settings():
+    PricingSettings.objects.get_or_create(pk=1)
+    DeliveryPricing.objects.get_or_create(pk=1)
 
 
 def run_parallel(fn, args_list):

@@ -65,18 +65,20 @@ def test_supplier_cannot_see_or_edit_another_suppliers_offer():
     assert a.patch(f"/api/v1/supplier/products/{offer.pk}/", {"price": "1.00"}, format="json").status_code == 404
 
 
-def test_deactivating_the_selected_offer_unselects_it(supplier_client):
+def test_deactivating_a_market_selected_offer_unselects_it(supplier_client):
     r = supplier_client.post(
         "/api/v1/supplier/products/", {"name": "Sal fina 1 kg", "price": "1.00", "stock": 5}, format="json"
     )
     product = Offer.objects.get(pk=r.data["id"]).product
     from apps.catalog.services import select_offer_for_product
 
-    select_offer_for_product(product, Offer.objects.get(pk=r.data["id"]))
+    market = factories.make_market()
+    select_offer_for_product(product, Offer.objects.get(pk=r.data["id"]), market)
 
     supplier_client.patch(f"/api/v1/supplier/products/{r.data['id']}/", {"is_active": False}, format="json")
     product.refresh_from_db()
-    assert product.selected_offer_id is None
+    assert not product.market_selections.exists()
+    assert product.is_provisional is True
 
 
 def test_supplier_csv_import_creates_many_products(supplier_client):
@@ -104,11 +106,11 @@ def admin_client():
     return c
 
 
-def test_admin_can_pick_which_offer_customers_see(admin_client):
+def test_admin_can_pick_an_offer_for_a_market(admin_client):
     offer_a = factories.make_external_offer(price="5.00")
     offer_b = factories.make_external_offer(product=offer_a.product, price="4.50")
     product = offer_a.product
-    assert product.selected_offer_id is None
+    market = factories.make_market()
     product_unit = product.product_units.get()  # ambas ofertas comparten la unidad "Unidad" por defecto
 
     url = reverse("admin:catalog_product_change", args=[product.pk])
@@ -116,18 +118,21 @@ def test_admin_can_pick_which_offer_customers_see(admin_client):
     r = admin_client.post(
         url,
         {
-            "name": product.name, "status": "ACTIVE", "selected_offer": offer_b.pk,
+            "name": product.name, "status": "ACTIVE", "markup_type": "PERCENT", "markup_value": "0",
             "product_units-TOTAL_FORMS": 1, "product_units-INITIAL_FORMS": 1,
             "product_units-0-id": product_unit.pk, "product_units-0-product": product.pk,
             "product_units-0-sale_unit": product_unit.sale_unit_id, "product_units-0-is_active": "on",
             "offers-TOTAL_FORMS": 0, "offers-INITIAL_FORMS": 0,
+            "market_selections-TOTAL_FORMS": 1, "market_selections-INITIAL_FORMS": 0,
+            "market_selections-0-market": market.pk, "market_selections-0-offer": offer_b.pk,
         },
         follow=True,
     )
     assert r.status_code == 200
     product.refresh_from_db()
-    assert product.selected_offer_id == offer_b.pk and product.is_provisional is False
-    body = Client().get("/api/v1/products/").data["results"][0]
+    assert product.market_selections.get(market=market).offer_id == offer_b.pk
+    assert product.is_provisional is False
+    body = Client().get("/api/v1/products/", {"market": market.slug}).data["results"][0]
     assert body["price"] == "4.50" and body["provider_name"] == offer_b.store.name
 
 

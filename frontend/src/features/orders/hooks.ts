@@ -3,6 +3,10 @@ import { ordersApi } from "./api";
 import { toast } from "@/components/ui/use-toast";
 import { getApiErrorMessage } from "@/lib/api-client";
 
+export function useDeliverySettings() {
+  return useQuery({ queryKey: ["delivery-settings"], queryFn: ordersApi.deliverySettings });
+}
+
 export function useQuote() {
   return useMutation({
     mutationFn: (addressId: number) => ordersApi.quote(addressId),

@@ -67,9 +67,12 @@ export function CartButton() {
         {items.length > 0 && (
           <div className="flex flex-col gap-3 border-t border-border pt-4">
             <div className="flex items-center justify-between font-medium">
-              <span>Subtotal</span>
+              <span>Subtotal estimado</span>
               <span>{formatMoney(subtotal)}</span>
             </div>
+            <p className="text-xs text-muted-foreground">
+              Los precios se actualizan al continuar al checkout.
+            </p>
             <Button
               size="lg"
               disabled={sync.isPending}

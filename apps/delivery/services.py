@@ -1,4 +1,4 @@
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
@@ -8,7 +8,8 @@ from django.utils import timezone
 from apps.common.audit import record_audit
 from apps.common.exceptions import ConflictError, DomainError
 
-from .models import Delivery, DeliveryEvent, DeliveryZone
+from .models import Delivery, DeliveryDistanceTier, DeliveryEvent, DeliveryPricing, DeliveryZone
+from .routes import compute_route_distance, coordinates
 
 S = Delivery.Status
 
@@ -22,13 +23,47 @@ TRANSITIONS = {
 }
 
 
-def compute_delivery_fee(address) -> tuple[Decimal, str]:
-    zone = DeliveryZone.objects.filter(is_active=True, city__iexact=address.city.strip()).first()
-    if zone:
-        return zone.fee, zone.name
-    if settings.DELIVERY_REQUIRE_ZONE:
-        raise DomainError("No hay cobertura de entrega para esta dirección.", code="delivery_not_available")
-    return settings.DELIVERY_FIXED_FEE, ""
+def prepare_route(market, address):
+    pricing = DeliveryPricing.objects.get(pk=1)
+    if pricing.method == DeliveryPricing.Method.LEGACY:
+        return None
+    if pricing.method == DeliveryPricing.Method.PER_KM and pricing.price_per_km <= 0:
+        raise DomainError("El administrador debe configurar la tarifa por kilómetro.", code="delivery_rate_missing")
+    if pricing.method == DeliveryPricing.Method.RANGES and not DeliveryDistanceTier.objects.exists():
+        raise DomainError("El administrador debe configurar los rangos de entrega.", code="delivery_rate_missing")
+    return compute_route_distance(market, address)
+
+
+def compute_delivery_fee(address, market, subtotal, route) -> tuple[Decimal, str, Decimal, bool]:
+    pricing = DeliveryPricing.objects.get(pk=1)
+    if pricing.method == DeliveryPricing.Method.LEGACY:
+        zone = DeliveryZone.objects.filter(is_active=True, city__iexact=address.city.strip()).first()
+        if zone:
+            fee, zone_name = zone.fee, zone.name
+        elif settings.DELIVERY_REQUIRE_ZONE:
+            raise DomainError("No hay cobertura de entrega para esta dirección.", code="delivery_not_available")
+        else:
+            fee, zone_name = settings.DELIVERY_FIXED_FEE, ""
+    else:
+        if route is None or (route.origin, route.destination) != coordinates(market, address):
+            raise ConflictError("La ubicación o la tarifa cambió; solicita una nueva cotización.", code="quote_outdated")
+        km = Decimal(route.meters) / Decimal("1000")
+        if pricing.method == DeliveryPricing.Method.PER_KM:
+            if pricing.price_per_km <= 0:
+                raise DomainError("El administrador debe configurar la tarifa por kilómetro.", code="delivery_rate_missing")
+            fee = (km * pricing.price_per_km).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        else:
+            tier = DeliveryDistanceTier.objects.filter(max_km__gt=km).order_by("max_km").first()
+            if tier is None:
+                raise DomainError("No hay tarifa de entrega configurada para esta distancia.", code="delivery_not_available")
+            fee = tier.fee
+        zone_name = ""
+    requires_truck = subtotal >= Decimal("500")
+    truck_surcharge = pricing.truck_surcharge if requires_truck else Decimal("0.00")
+    fee += truck_surcharge
+    if fee >= Decimal("1000000"):
+        raise DomainError("La tarifa de entrega supera el máximo permitido.", code="delivery_fee_too_high")
+    return fee, zone_name, truck_surcharge, requires_truck
 
 
 def _event(delivery, status="", note="", actor=None, kind=DeliveryEvent.Kind.STATUS):

@@ -17,6 +17,8 @@ export interface CartItem {
 
 export interface Cart {
   id: number;
+  market_id: number;
+  market_name: string;
   items: CartItem[];
   subtotal: string;
   has_issues: boolean;

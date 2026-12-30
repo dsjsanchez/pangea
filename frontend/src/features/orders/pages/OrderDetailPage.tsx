@@ -56,6 +56,9 @@ export default function OrderDetailPage() {
           <p>{order.shipping.address_line}</p>
           <p>{order.shipping.city}</p>
           {order.shipping.reference && <p>{order.shipping.reference}</p>}
+          {order.delivery_requires_truck && (
+            <p>Envío en camión · Recargo: {formatMoney(order.delivery_truck_surcharge)}</p>
+          )}
         </CardContent>
       </Card>
 

@@ -5,6 +5,7 @@ from django.db.models import Q
 
 class Cart(models.Model):
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="carts")
+    market = models.ForeignKey("catalog.Market", on_delete=models.PROTECT, related_name="carts")
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)

@@ -4,7 +4,24 @@ from apps.common.admin import ExportCsvMixin
 from apps.common.exceptions import DomainError
 
 from . import services
-from .models import Delivery, DeliveryEvent, DeliveryZone
+from .models import Delivery, DeliveryDistanceTier, DeliveryEvent, DeliveryPricing, DeliveryZone
+
+
+@admin.register(DeliveryPricing)
+class DeliveryPricingAdmin(admin.ModelAdmin):
+    list_display = ("__str__", "method", "price_per_km", "truck_surcharge")
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(DeliveryDistanceTier)
+class DeliveryDistanceTierAdmin(admin.ModelAdmin):
+    list_display = ("max_km", "fee")
+    ordering = ("max_km",)
 
 
 @admin.register(DeliveryZone)

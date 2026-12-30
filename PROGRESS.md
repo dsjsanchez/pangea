@@ -60,10 +60,11 @@ Se eliminó por completo Datafast y el scraping de supermercados externos
   (subida de comprobante + acción admin confirm/reject). Se mantiene el
   proveedor `fake` solo para tests/dev.
 - `Store.owner` (OneToOne a User), `Offer` por proveedor (`supplier_sku`,
-  `is_active`), `Product.selected_offer` (oferta curada visible al público,
-  `is_provisional=True` por defecto hasta que el admin selecciona una oferta).
+  `is_active`), `Market` y `MarketProductSelection` (el administrador cura
+  una oferta por producto y mercado). `Product.is_provisional=True` hasta
+  que existe al menos una selección.
 
-## Estado de verificación (todo en verde al cierre de la sesión anterior)
+## Estado de verificación anterior a la funcionalidad de mercados
 
 - ✅ 110/110 tests pasando (`pytest -q`)
 - ✅ `ruff check .` limpio
@@ -112,8 +113,9 @@ Se eliminó por completo Datafast y el scraping de supermercados externos
 `delivery`, `common`. `apps/integrations` fue **eliminada por completo**.
 
 Puntos clave de código tras el pivote:
-- `apps/catalog/models.py`: `Store.owner`, `Offer.supplier_sku/is_active`,
-  `Product.selected_offer`.
+- `apps/catalog/models.py`: `Store.owner`, `Store.market` (un único mercado),
+  `Offer.supplier_sku/is_active` y `MarketProductSelection` para curar una
+  oferta por producto y mercado.
 - `apps/catalog/supplier_views.py` + `supplier_serializers.py` +
   `permissions.py` (`IsSupplier`): API de proveedor en
   `/api/v1/supplier/me/`, `/api/v1/supplier/products/`,
@@ -139,10 +141,163 @@ Puntos clave de código tras el pivote:
   consume F unidades base (conversión automática, sin fraccionar stock por
   separado). Carrito/orders ahora llevan `product_unit` además de `offer`.
   Ver `/memories/repo/environment.md` para el resumen técnico corto.
-- `apps/common/management/commands/seed_demo.py`: crea 2 proveedores con
-  productos solapados para demostrar curación admin (auto-selecciona el más
-  barato), y a "Arroz Diana" le da 2 unidades de venta con precios
-  distintos del mismo proveedor (demo del modelo multi-unidad).
+- `apps/common/management/commands/seed_demo.py`: crea 2 proveedores,
+  uno por mercado, con productos solapados para demostrar ofertas separadas;
+  a "Arroz Diana" le da 2 unidades de venta con precios distintos.
+
+## Mercados y carrito (implementado)
+
+- El comprador debe seleccionar un mercado antes de ver el catálogo.
+  Sauces y Montebello tienen selecciones de ofertas independientes.
+- En Django Admin, el administrador asigna exactamente un mercado a cada
+  proveedor en `Store` y elige la oferta visible por producto y mercado en
+  "Selecciones por mercado", dentro del producto.
+- Cada carrito, cotización y pedido corresponde a un solo mercado. No se
+  permite cambiar de mercado mientras haya artículos; la API también valida
+  que cada oferta corresponda al mercado único del proveedor.
+- La migración `catalog.0004` conserva el mercado de proveedores que ya
+  tenían uno y asigna Montebello a los que estaban en ambos (según la decisión
+  del usuario); elimina las selecciones incompatibles.
+- Verificación del cambio: 112 pruebas backend pasan; no hay migraciones
+  pendientes; Ruff y OpenAPI pasan sin errores.
+
+## Ganancia sobre precios
+
+- Django Admin tiene una configuración de porcentaje general y, dentro de
+  cada producto, un tipo y valor de ganancia (porcentaje o dólares por unidad
+  base). El valor predeterminado de ambos ajustes es cero.
+- Precio final = precio del proveedor + porcentaje general y porcentaje del
+  producto calculados sobre ese precio + valor fijo multiplicado por el
+  factor de la presentación. Se redondea a centavos antes de impuestos.
+- Catálogo, filtros/orden por precio, carrito y checkout usan el precio final;
+  el precio fijado por el proveedor no cambia. Cambiar ganancias puede
+  invalidar una cotización previa; un pedido ya creado conserva su precio.
+- Validado con 116 pruebas backend, migraciones, Ruff, OpenAPI y build/lint
+  del frontend. La migración deja la ganancia general en 0% inicialmente.
+
+## Envío por ruta y recargo de camión
+
+- Los mercados admiten latitud y longitud; el cliente selecciona el punto de
+  entrega en Google Maps. Routes API calcula la distancia de conducción.
+- El administrador elige una tarifa global por kilómetro exacto o por rangos
+  `[límite anterior, límite siguiente)` y configura un recargo fijo cuando el
+  subtotal de productos es de al menos $500. Las distancias sin rango no se
+  cotizan. El precio y la ubicación se revalidan antes de crear el pedido.
+- La cotización y el pedido conservan el recargo aplicado e indican si
+  requieren camión; el administrador puede filtrar esos pedidos.
+- La migración conserva inicialmente el método anterior por zona y el recargo
+  en $0. Para activar distancia se requieren dos claves de Google con
+  restricciones separadas, ubicaciones de mercados y tarifas; ver README.
+- No se ha probado Google Maps real sin claves. Las solicitudes a Google en
+  las pruebas están simuladas; consultar requisitos de privacidad y licencia
+  antes de producción.
+- Verificado con 125 pruebas backend, Ruff, migraciones, OpenAPI y build/lint
+  del frontend. Después se ampliaron las aserciones del umbral $499.99/$500 y
+  pasaron las 15 pruebas de `tests/test_delivery.py`.
+- Servicios Docker actualizados y migraciones aplicadas; `/health/ready/` y el
+  frontend respondieron 200.
+
+### Dónde van las claves de Google
+
+- Se obtienen en [Google Cloud Console](https://console.cloud.google.com/):
+  crear proyecto, activar facturación (puede generar costos; configurar alertas
+  de presupuesto), habilitar **Maps JavaScript API** y **Routes API**, y crear
+  una clave para cada una.
+- Van en `.env`, en la raíz (excluido de Git; nunca pegarlas en chats ni en el
+  código):
+  - `VITE_GOOGLE_MAPS_API_KEY`: mapa del navegador. Restringir a Maps
+    JavaScript API y al sitio (`http://localhost:5173/*` en local; luego el
+    dominio real).
+  - `GOOGLE_ROUTES_API_KEY`: solo servidor. Restringir a Routes API y, cuando
+    sea posible, por IP.
+- Tras cambiarlas: `docker compose up -d --force-recreate web frontend worker beat`.
+
+### Cómo configurar el envío (Django Admin, `http://localhost:8000/admin/`)
+
+1. Poner latitud y longitud en **cada mercado**, con máximo 6 decimales (el
+   admin rechaza más). Un punto dado por el usuario para uno de los mercados:
+   `-2,088859`, `-79,944179`. El mapa del cliente ya redondea a 6.
+2. En "rangos de distancia", cada fila indica "hasta menos de (km)" y su tarifa.
+3. En "configuración de envío", elegir el método (por zona anterior, por
+   kilómetro o por rangos) y el recargo por camión. "Precio por kilómetro" solo
+   se usa en el método por kilómetro. Rangos y recargo son globales.
+
+Estado visto en capturas del usuario (2026-12-29):
+
+| Distancia de manejo | Tarifa |
+|---|---|
+| 0 a menos de 5 km | $5 |
+| 5 a menos de 10 km | $10 |
+| 10 a menos de 15 km | $15 |
+| 15 km o más | Sin cobertura: no permite comprar |
+
+- Método seleccionado: por rangos (confirmar que quedó guardado).
+- Recargo de camión: $0. Ejemplo ilustrativo con recargo de $40 a 12 km:
+  compra de $200 paga $15; compra de $600 paga $55.
+
+### Pendiente del envío
+
+- [ ] Pegar las claves en `.env` y recargar servicios (no verificado).
+- [ ] Confirmar coordenadas guardadas en Sauces y Montebello.
+- [ ] Agregar rangos para 15 km o más, hasta donde se quiera entregar.
+- [ ] Definir el valor del recargo de camión.
+- [ ] Probar en la tienda con Google real: agregar productos, marcar la entrega
+  en el mapa y revisar el envío en la cotización.
+
+## Notas de trabajo y preguntas frecuentes
+
+- El usuario tiene **créditos de IA limitados**: responder corto, en español, y
+  evitar trabajo o verificaciones innecesarias.
+- El entorno actual es Windows/PowerShell y se usa `docker compose`
+  directamente (las notas de WSL de arriba son de sesiones anteriores). `git`
+  no está disponible en el PATH de PowerShell.
+- Los cambios recientes (frontend en Docker, mercados, ganancias y envío) no
+  se han confirmado en Git desde estas sesiones; la sección "Git" es anterior.
+- PostgreSQL no requiere instalación aparte: corre en el servicio `db` de
+  `compose.yaml` con el volumen `pgdata`. En producción faltan contraseñas
+  propias y respaldos; no borrar el volumen.
+- En `compose.yaml`, el backend es `web`; `worker` y `beat` usan el mismo código
+  para tareas; `frontend` es la tienda, `db` PostgreSQL y `redis` la cola/caché.
+- Pruebas backend con el código actual:
+  ```powershell
+  $workspace = (Get-Location).Path
+  docker compose run --rm --user root -e DJANGO_SETTINGS_MODULE=config.settings.test -v "${workspace}:/app" --entrypoint sh web -c 'pip install -r requirements-dev.lock >/dev/null && pytest -q && ruff check .'
+  ```
+
+## Desarrollo realizado (detalle técnico)
+
+1. **Frontend en Docker:** `frontend/Dockerfile`, `frontend/.dockerignore`
+   y servicio `frontend` en `compose.yaml`, con proxy de Vite hacia `web`.
+2. **Mercados:** modelos `Market` y `MarketProductSelection`, `Store.market`
+   (un mercado por proveedor), mercado en carrito, cotización y pedido, API
+   `GET /markets/` y `PUT /cart/market/`, y selector de mercado en
+   `CatalogPage.tsx`. Migraciones `catalog.0003`, `catalog.0004`,
+   `orders.0003`.
+3. **Ganancias:** porcentaje general y ganancia por producto (porcentual o
+   fija), aplicados en catálogo, filtros, carrito y checkout. Migración
+   `catalog.0005`.
+4. **Envío por distancia y camión:**
+   - `apps/catalog/models.py` y `serializers.py`: coordenadas del mercado
+     (`catalog.0006`).
+   - `apps/delivery/models.py`, `admin.py`, `services.py`: `DeliveryPricing`,
+     `DeliveryDistanceTier`, cálculo y recargo (`delivery.0002`).
+   - `apps/delivery/routes.py`: cliente de Google Routes API; la distancia no
+     se almacena.
+   - `GET /api/v1/delivery/settings/`: indica si el checkout pide ubicación.
+   - `apps/orders/`: cotización con ruta consultada fuera de la transacción y
+     revalidada al confirmar; campos `delivery_truck_surcharge` y
+     `delivery_requires_truck` (`orders.0004`), visibles y filtrables en admin.
+   - `apps/accounts/management/commands/setup_roles.py`: permisos del
+     administrador sobre tarifas y rangos.
+   - Frontend: `features/addresses/components/DeliveryMap.tsx`, checkout y
+     detalle del pedido.
+   - `compose.yaml`, `config/settings/base.py`, `.env.example`, `README.md`:
+     variables y documentación.
+   - Pruebas: `tests/test_delivery.py` y `tests/test_concurrency.py`.
+
+Detalle conocido sin resolver: si Google Maps falla al cargar en
+`DeliveryMap.tsx`, hay que recargar la página para reintentar. El bundle del
+frontend supera 500 KB (advertencia de Vite, no error).
 
 ## Próximos pasos sugeridos (ninguno urgente, a decisión del usuario)
 
@@ -159,7 +314,7 @@ Puntos clave de código tras el pivote:
    proveedores, impuestos/facturación, zonas/tarifas de entrega, política de
    cancelación/reembolso, rol de repartidor, proveedor de email/S3/hosting.
 
-## Frontend (nuevo, en `frontend/`)
+## Frontend (en `frontend/`)
 
 Se creó desde cero un frontend PWA que consume el backend Django/DRF de
 este mismo repo (no hay backend FastAPI separado; se descartó esa opción
@@ -199,20 +354,24 @@ Zustand + React Router + `vite-plugin-pwa`.
   `npm` a través de `cmd.exe` (ver `/memories/repo/environment.md` para el
   comando exacto y problemas ya resueltos: `npm create vite` sobrescribiendo
   archivos, y nunca enviar "yes" suelto a una terminal persistente).
+- **Dockerizado para desarrollo**: servicio `frontend` en `compose.yaml`,
+  basado en `frontend/Dockerfile`, con Vite accesible en `localhost:5173`,
+  recarga en caliente desde `frontend/` y proxy `/api/v1` hacia `web:8000`.
+  Para cambios en dependencias, reconstruir con
+  `docker compose build frontend`.
 
 ## Cómo levantar el proyecto (resumen rápido)
 
 ```bash
-# Backend (Django + Postgres + Redis + Celery), desde la raíz del repo:
+# Todo el proyecto (backend + frontend + Postgres + Redis + Celery), desde la raíz:
 docker.exe compose up -d --build
 
-# Frontend (Vite dev server), desde frontend/:
-cd frontend
-cmd.exe /c "npm run dev"   # necesario por el entorno WSL, ver environment.md
+# Solo frontend ya construido:
+docker.exe compose up -d --build frontend
 ```
 
-Backend: http://localhost:8000 (admin en `/admin/`). Frontend: imprime su
-puerto al arrancar (5173 o el siguiente libre). Si la BD está vacía,
+Backend: http://localhost:8000 (admin en `/admin/`). Frontend: http://localhost:5173/.
+Si la BD está vacía,
 sembrar datos demo: `docker.exe compose exec web python manage.py seed_demo`.
 Credenciales demo quedan documentadas en la salida de ese comando (se
 generan al azar); para fijarlas manualmente usar `set_password` vía

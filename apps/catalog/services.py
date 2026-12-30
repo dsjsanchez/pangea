@@ -4,7 +4,7 @@ from django.db import transaction
 
 from apps.common.audit import record_audit
 
-from .models import Offer, OfferUnitPrice, PriceHistory, ProductUnit, SaleUnit
+from .models import Market, MarketProductSelection, Offer, OfferUnitPrice, PriceHistory, ProductUnit, SaleUnit
 
 DEFAULT_SALE_UNIT_SLUG = "unidad"
 
@@ -51,11 +51,25 @@ def log_price_change(offer_unit_price: OfferUnitPrice, old_price, new_price, sou
 
 
 @transaction.atomic
-def select_offer_for_product(product, offer, actor=None) -> None:
-    """Decisión del administrador: qué oferta (proveedor + precio) ve el cliente para este producto."""
+def select_offer_for_product(product, offer, market: Market, actor=None) -> None:
+    """Decisión del administrador: qué oferta ve el cliente para un producto en un mercado."""
     if offer is not None and offer.product_id != product.pk:
         raise ValueError("La oferta no pertenece a este producto.")
-    product.selected_offer = offer
-    product.is_provisional = False
-    product.save(update_fields=["selected_offer", "is_provisional", "updated_at"])
-    record_audit(actor, "product.offer_selected", product, {"offer_id": offer.pk if offer else None})
+    if offer is not None and offer.store.market_id != market.pk:
+        raise ValueError("El proveedor de la oferta no está asignado a este mercado.")
+    if offer is None:
+        MarketProductSelection.objects.filter(product=product, market=market).delete()
+    else:
+        MarketProductSelection.objects.update_or_create(
+            product=product,
+            market=market,
+            defaults={"offer": offer},
+        )
+    product.is_provisional = not product.market_selections.exists()
+    product.save(update_fields=["is_provisional", "updated_at"])
+    record_audit(
+        actor,
+        "product.market_offer_selected",
+        product,
+        {"market_id": market.pk, "offer_id": offer.pk if offer else None},
+    )

@@ -68,7 +68,9 @@ def main():
             {"name": "Producto de prueba", "price": "3.33", "stock": 10}, supplier_token,
         )
         expect("supplier creates product", status, 201)
-        status, _ = call(base, "GET", f"/api/v1/products/{new_offer['product_id']}/", token=supplier_token)
+        status, _ = call(
+            base, "GET", f"/api/v1/products/{new_offer['product_id']}/?market=sauces", token=supplier_token
+        )
         expect("unreviewed product is hidden from the public catalog", status, 404)
     else:
         print("[SKIP] flujo de proveedor: pase --supplier-email/--supplier-password para probarlo.")
@@ -79,7 +81,7 @@ def main():
     expect("register customer", status, 201)
     token = reg["access"]
 
-    status, listing = call(base, "GET", "/api/v1/products/?in_stock=true&page_size=1")
+    status, listing = call(base, "GET", "/api/v1/products/?market=sauces&in_stock=true&page_size=1")
     expect("catalog list", status, 200)
     product = listing["results"][0]
     expect("product has a single curated price", product["price"] is not None, True)
@@ -89,7 +91,12 @@ def main():
     expect("create address", status, 201)
     status, _ = call(
         base, "POST", "/api/v1/cart/items/",
-        {"offer_id": product["offer_id"], "product_unit_id": product_unit_id, "quantity": 1}, token,
+        {
+            "market_id": product["market_id"],
+            "offer_id": product["offer_id"],
+            "product_unit_id": product_unit_id,
+            "quantity": 1,
+        }, token,
     )
     expect("add to cart", status, 201)
     status, quote = call(base, "POST", "/api/v1/checkout/quote/", {"address_id": addr["id"]}, token)
@@ -110,7 +117,12 @@ def main():
     # Para probar el pago de punta a punta sin un administrador, usamos un segundo pedido con el proveedor simulado.
     status, _ = call(
         base, "POST", "/api/v1/cart/items/",
-        {"offer_id": product["offer_id"], "product_unit_id": product_unit_id, "quantity": 1}, token,
+        {
+            "market_id": product["market_id"],
+            "offer_id": product["offer_id"],
+            "product_unit_id": product_unit_id,
+            "quantity": 1,
+        }, token,
     )
     expect("add to cart (second order)", status, 201)
     status, quote2 = call(base, "POST", "/api/v1/checkout/quote/", {"address_id": addr["id"]}, token)

@@ -10,6 +10,8 @@ export interface Quote {
   subtotal: string;
   tax_total: string;
   delivery_fee: string;
+  delivery_truck_surcharge: string;
+  delivery_requires_truck: boolean;
   total: string;
   delivery_zone: string | null;
   expires_at: string;
@@ -46,6 +48,8 @@ export interface Order {
   subtotal: string;
   tax_total: string;
   delivery_fee: string;
+  delivery_truck_surcharge: string;
+  delivery_requires_truck: boolean;
   total: string;
   shipping: {
     address_line: string;

@@ -45,7 +45,7 @@ class OrderViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Ge
         if getattr(self, "swagger_fake_view", False):
             return Order.objects.none()
         # Siempre filtrado por propietario: un ID ajeno devuelve 404.
-        qs = Order.objects.filter(user=self.request.user).prefetch_related("items")
+        qs = Order.objects.filter(user=self.request.user).select_related("market").prefetch_related("items")
         if self.action == "retrieve":
             qs = qs.prefetch_related("history")
         return qs

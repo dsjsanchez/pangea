@@ -65,6 +65,17 @@ def test_operator_has_explicit_permissions_only(operator):
     assert c.get(reverse("admin:accounts_user_changelist")).status_code == 200  # solo lectura
     assert c.get(reverse("admin:payments_paymentattempt_changelist")).status_code == 200
     assert c.get(reverse("admin:common_auditlog_changelist")).status_code == 403
+    assert c.get(reverse("admin:catalog_pricingsettings_changelist")).status_code == 403
+
+
+def test_admin_can_change_global_markup_but_not_add_or_delete_settings(admin_client):
+    from apps.catalog.models import PricingSettings
+
+    url = reverse("admin:catalog_pricingsettings_change", args=[1])
+    assert admin_client.post(url, {"global_percentage": "12.50", "_save": "Save"}).status_code == 302
+    assert PricingSettings.objects.get(pk=1).global_percentage == 12.5
+    assert admin_client.get(reverse("admin:catalog_pricingsettings_add")).status_code == 403
+    assert admin_client.post(reverse("admin:catalog_pricingsettings_delete", args=[1]), {"post": "yes"}).status_code == 403
 
 
 def csv_file(text, name="products.csv"):

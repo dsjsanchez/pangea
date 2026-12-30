@@ -9,6 +9,7 @@ export interface Paginated<T> {
 }
 
 export const ordersApi = {
+  deliverySettings: () => apiClient.get<{ requires_location: boolean }>("/delivery/settings/").then((r) => r.data),
   quote: (addressId: number) => apiClient.post<Quote>("/checkout/quote/", { address_id: addressId }).then((r) => r.data),
   create: (quoteId: string, idempotencyKey: string) =>
     apiClient

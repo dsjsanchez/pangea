@@ -47,9 +47,9 @@ def test_openapi_schema_documents_endpoints_and_errors(client):
         "/api/v1/auth/register/", "/api/v1/auth/login/",
         "/api/v1/auth/refresh/", "/api/v1/auth/logout/",
         "/api/v1/auth/password-reset/", "/api/v1/auth/password-reset/confirm/", "/api/v1/me/",
-        "/api/v1/addresses/", "/api/v1/categories/", "/api/v1/stores/", "/api/v1/products/",
+        "/api/v1/addresses/", "/api/v1/markets/", "/api/v1/categories/", "/api/v1/stores/", "/api/v1/products/",
         "/api/v1/products/{id}/", "/api/v1/cart/", "/api/v1/cart/items/",
-        "/api/v1/cart/items/{id}/", "/api/v1/checkout/quote/", "/api/v1/orders/", "/api/v1/orders/{id}/",
+        "/api/v1/cart/market/", "/api/v1/cart/items/{id}/", "/api/v1/checkout/quote/", "/api/v1/orders/", "/api/v1/orders/{id}/",
         "/api/v1/orders/{id}/cancel/", "/api/v1/orders/{order_id}/payments/",
         "/api/v1/orders/{order_id}/payments/{payment_id}/receipt/",
         "/api/v1/webhooks/payments/{provider}/", "/api/v1/orders/{order_id}/delivery/",
@@ -68,9 +68,13 @@ def test_unknown_resources_and_bad_ids_return_json_404(auth_client):
 
 def test_search_is_safe_against_injection(client):
     factories.make_own_offer(name="Leche")
-    r = client.get("/api/v1/products/", {"search": "x' OR 1=1; DROP TABLE catalog_product; --"})
+    params = {"market": "sauces"}
+    r = client.get(
+        "/api/v1/products/",
+        {**params, "search": "x' OR 1=1; DROP TABLE catalog_product; --"},
+    )
     assert r.status_code == 200 and r.data["count"] == 0
-    assert client.get("/api/v1/products/").data["count"] == 1
+    assert client.get("/api/v1/products/", params).data["count"] == 1
 
 
 def test_non_json_content_types_are_rejected(client):

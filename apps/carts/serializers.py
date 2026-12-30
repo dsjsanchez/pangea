@@ -6,9 +6,18 @@ from apps.catalog.serializers import StoreSerializer
 
 
 class CartItemWriteSerializer(serializers.Serializer):
+    market_id = serializers.IntegerField(min_value=1)
     offer_id = serializers.IntegerField(min_value=1)
     product_unit_id = serializers.IntegerField(min_value=1)
     quantity = serializers.IntegerField(min_value=1, max_value=10_000)
+
+
+class CartMarketSerializer(serializers.Serializer):
+    market_id = serializers.IntegerField(min_value=1)
+
+
+class CartQuerySerializer(serializers.Serializer):
+    market_id = serializers.IntegerField(min_value=1, required=False)
 
 
 class CartItemUpdateSerializer(serializers.Serializer):
@@ -38,6 +47,8 @@ class CartItemSerializer(serializers.Serializer):
 
 class CartSerializer(serializers.Serializer):
     id = serializers.IntegerField()
+    market_id = serializers.IntegerField()
+    market_name = serializers.CharField()
     items = CartItemSerializer(many=True)
     subtotal = serializers.DecimalField(max_digits=14, decimal_places=2)
     has_issues = serializers.BooleanField()
@@ -47,6 +58,8 @@ def serialize_cart(cart, lines) -> dict:
     subtotal = sum((line.line_total for line in lines), Decimal("0.00"))
     data = {
         "id": cart.id,
+        "market_id": cart.market_id,
+        "market_name": cart.market.name,
         "items": lines,
         "subtotal": subtotal,
         "has_issues": any(line.issues for line in lines),

@@ -10,6 +10,7 @@ class Quote(models.Model):
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="quotes")
+    market = models.ForeignKey("catalog.Market", null=True, on_delete=models.PROTECT, related_name="quotes")
     address = models.ForeignKey("accounts.Address", on_delete=models.CASCADE, related_name="+")
     fingerprint = models.CharField(max_length=64)
     lines = models.JSONField(default=list)
@@ -17,6 +18,8 @@ class Quote(models.Model):
     subtotal = models.DecimalField(max_digits=14, decimal_places=2)
     tax_total = models.DecimalField(max_digits=14, decimal_places=2)
     delivery_fee = models.DecimalField(max_digits=10, decimal_places=2)
+    delivery_truck_surcharge = models.DecimalField(max_digits=8, decimal_places=2, default=0)
+    delivery_requires_truck = models.BooleanField(default=False)
     total = models.DecimalField(max_digits=14, decimal_places=2)
     delivery_zone = models.CharField(max_length=120, blank=True)
     expires_at = models.DateTimeField()
@@ -45,6 +48,8 @@ class Order(models.Model):
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="orders")
+    market = models.ForeignKey("catalog.Market", null=True, on_delete=models.PROTECT, related_name="orders")
+    market_name = models.CharField(max_length=120, blank=True, default="")
     idempotency_key = models.CharField(max_length=64)
     request_hash = models.CharField(max_length=64)
     quote = models.OneToOneField(Quote, null=True, blank=True, on_delete=models.SET_NULL, related_name="order")
@@ -53,6 +58,8 @@ class Order(models.Model):
     subtotal = models.DecimalField(max_digits=14, decimal_places=2)
     tax_total = models.DecimalField(max_digits=14, decimal_places=2)
     delivery_fee = models.DecimalField(max_digits=10, decimal_places=2)
+    delivery_truck_surcharge = models.DecimalField(max_digits=8, decimal_places=2, default=0)
+    delivery_requires_truck = models.BooleanField(default=False)
     total = models.DecimalField(max_digits=14, decimal_places=2)
 
     # Snapshot de la dirección (inmutable respecto a cambios posteriores de la libreta de direcciones).

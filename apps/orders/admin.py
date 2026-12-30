@@ -33,11 +33,11 @@ class HistoryInline(admin.TabularInline):
 
 @admin.register(Order)
 class OrderAdmin(ExportCsvMixin, admin.ModelAdmin):
-    list_display = ("id", "user", "status", "total", "currency", "refund_status", "created_at")
-    list_filter = ("status", "refund_status")
+    list_display = ("id", "user", "market", "status", "delivery_requires_truck", "total", "currency", "refund_status", "created_at")
+    list_filter = ("market", "status", "refund_status", "delivery_requires_truck")
     search_fields = ("id", "user__email", "shipping_city")
     date_hierarchy = "created_at"
-    list_select_related = ("user",)
+    list_select_related = ("user", "market")
     list_per_page = 50
     inlines = [OrderItemInline, HistoryInline]
     actions = ["cancel_orders", "accept_review", "reject_review", "export_as_csv"]
@@ -81,9 +81,9 @@ class OrderAdmin(ExportCsvMixin, admin.ModelAdmin):
 
 @admin.register(Quote)
 class QuoteAdmin(ExportCsvMixin, admin.ModelAdmin):
-    list_display = ("id", "user", "total", "expires_at", "consumed_at")
+    list_display = ("id", "user", "market", "total", "expires_at", "consumed_at")
     search_fields = ("id", "user__email")
-    list_select_related = ("user",)
+    list_select_related = ("user", "market")
 
     def get_readonly_fields(self, request, obj=None):
         return [f.name for f in self.model._meta.fields]

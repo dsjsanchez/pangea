@@ -1,7 +1,14 @@
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
-from .models import Category, Offer, OfferUnitPrice, Product, SaleUnit, Store
+from .models import Category, Market, Offer, OfferUnitPrice, Product, SaleUnit, Store
+from .pricing import selling_price
+
+
+class MarketSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Market
+        fields = ["id", "name", "slug", "latitude", "longitude"]
 
 
 class StoreSerializer(serializers.ModelSerializer):
@@ -23,7 +30,7 @@ class CategoryRefSerializer(serializers.ModelSerializer):
 
 
 class ProductUnitPriceSerializer(serializers.Serializer):
-    """Una unidad de venta disponible para el producto, con el precio que fijó el proveedor curado."""
+    """Una unidad de venta disponible con el precio final para el comprador."""
 
     product_unit_id = serializers.IntegerField()
     sale_unit_id = serializers.IntegerField()
@@ -34,12 +41,12 @@ class ProductUnitPriceSerializer(serializers.Serializer):
 
 
 class ProductListSerializer(serializers.ModelSerializer):
-    """Catálogo público: un único proveedor por producto (el que eligió el administrador),
-    que puede vender en varias unidades de venta, cada una con su propio precio."""
+    """Catálogo público: un único proveedor por producto y mercado, elegido por el administrador."""
 
     category = CategoryRefSerializer(read_only=True)
-    offer_id = serializers.IntegerField(source="selected_offer.id", read_only=True)
-    provider_name = serializers.CharField(source="selected_offer.store.name", read_only=True)
+    market_id = serializers.SerializerMethodField()
+    offer_id = serializers.SerializerMethodField()
+    provider_name = serializers.SerializerMethodField()
     units = serializers.SerializerMethodField()
     price = serializers.SerializerMethodField(help_text="Precio de la unidad más barata (referencia/orden).")
     available = serializers.SerializerMethodField()
@@ -53,6 +60,7 @@ class ProductListSerializer(serializers.ModelSerializer):
             "barcode",
             "image",
             "category",
+            "market_id",
             "offer_id",
             "provider_name",
             "units",
@@ -61,17 +69,43 @@ class ProductListSerializer(serializers.ModelSerializer):
         ]
 
     def _active_unit_prices(self, obj) -> list[OfferUnitPrice]:
-        offer = obj.selected_offer
-        if offer is None:
+        selection = self._market_selection(obj)
+        if selection is None:
             return []
+        offer = selection.offer
         return sorted(
             (up for up in offer.unit_prices.all() if up.is_active and up.product_unit.is_active),
-            key=lambda up: up.price,
+            key=lambda up: self._selling_price(obj, up),
         )
+
+    def _selling_price(self, obj, unit_price):
+        return selling_price(
+            unit_price.price, unit_price.product_unit.sale_unit.factor, obj, self.context["global_percentage"],
+        )
+
+    def _market_selection(self, obj):
+        selections = getattr(obj, "requested_market_selections", [])
+        return selections[0] if selections else None
+
+    @extend_schema_field(serializers.IntegerField(allow_null=True))
+    def get_offer_id(self, obj):
+        selection = self._market_selection(obj)
+        return selection.offer_id if selection else None
+
+    @extend_schema_field(serializers.IntegerField(allow_null=True))
+    def get_market_id(self, obj):
+        selection = self._market_selection(obj)
+        return selection.market_id if selection else None
+
+    @extend_schema_field(serializers.CharField(allow_null=True))
+    def get_provider_name(self, obj):
+        selection = self._market_selection(obj)
+        return selection.offer.store.name if selection else None
 
     @extend_schema_field(ProductUnitPriceSerializer(many=True))
     def get_units(self, obj) -> list[dict]:
-        inv = getattr(obj.selected_offer, "inventory", None)
+        selection = self._market_selection(obj)
+        inv = getattr(selection.offer, "inventory", None) if selection else None
         available_stock = inv.available if inv else 0
         return [
             {
@@ -79,7 +113,7 @@ class ProductListSerializer(serializers.ModelSerializer):
                 "sale_unit_id": up.product_unit.sale_unit_id,
                 "name": up.product_unit.sale_unit.name,
                 "factor": up.product_unit.sale_unit.factor,
-                "price": str(up.price),
+                "price": str(self._selling_price(obj, up)),
                 "available": available_stock >= up.product_unit.sale_unit.factor,
             }
             for up in self._active_unit_prices(obj)
@@ -88,7 +122,7 @@ class ProductListSerializer(serializers.ModelSerializer):
     @extend_schema_field(serializers.CharField(allow_null=True))
     def get_price(self, obj):
         unit_prices = self._active_unit_prices(obj)
-        return str(unit_prices[0].price) if unit_prices else None
+        return str(self._selling_price(obj, unit_prices[0])) if unit_prices else None
 
     def get_available(self, obj) -> bool:
         return any(u["available"] for u in self.get_units(obj))
@@ -104,6 +138,7 @@ class ProductFilterSerializer(serializers.Serializer):
 
     ORDERINGS = ("name", "-name", "price", "-price", "newest")
 
+    market = serializers.CharField(max_length=120, required=True, help_text="ID o slug del mercado")
     search = serializers.CharField(required=False, max_length=100)
     category = serializers.CharField(required=False, max_length=160, help_text="ID o slug")
     min_price = serializers.DecimalField(required=False, max_digits=12, decimal_places=2, min_value=0)

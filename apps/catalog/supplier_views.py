@@ -60,7 +60,7 @@ class SupplierOfferViewSet(
         return (
             Offer.objects.filter(store=self.request.user.store)
             .select_related("product", "product__category", "inventory")
-            .prefetch_related("unit_prices", "product__product_units__sale_unit")
+            .prefetch_related("unit_prices", "product__product_units__sale_unit", "market_selections")
             .order_by("-updated_at")
         )
 
@@ -107,9 +107,11 @@ class SupplierOfferViewSet(
         if "is_active" in d:
             offer.is_active = d["is_active"]
             offer.save(update_fields=["is_active", "updated_at"])
-            if not offer.is_active and offer.product.selected_offer_id == offer.pk:
-                offer.product.selected_offer = None
-                offer.product.save(update_fields=["selected_offer", "updated_at"])
+            if not offer.is_active:
+                offer.market_selections.all().delete()
+                if not offer.product.market_selections.exists():
+                    offer.product.is_provisional = True
+                    offer.product.save(update_fields=["is_provisional", "updated_at"])
         offer = self.get_queryset().get(pk=offer.pk)
         return Response(SupplierOfferSerializer(offer).data)
 

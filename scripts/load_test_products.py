@@ -16,11 +16,11 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
 PATHS = [
-    "/api/v1/products/?page={page}",
-    "/api/v1/products/?page={page}&page_size=20",
-    "/api/v1/products/?search=leche&page={page}",
-    "/api/v1/products/?ordering=price&page={page}",
-    "/api/v1/products/?availability=AVAILABLE&min_price=5&max_price=30&page={page}",
+    "/api/v1/products/?market=sauces&page={page}",
+    "/api/v1/products/?market=sauces&page={page}&page_size=20",
+    "/api/v1/products/?market=sauces&search=leche&page={page}",
+    "/api/v1/products/?market=sauces&ordering=price&page={page}",
+    "/api/v1/products/?market=sauces&availability=AVAILABLE&min_price=5&max_price=30&page={page}",
 ]
 
 
